@@ -80,7 +80,7 @@ func jpegDataWithMetadata(
 // MARK: - Capture settings (shared keys)
 
 enum PanoSettings {
-    static let resolutionKey = "pano.outputResolution"
+    static let resolutionIndexKey = "pano.outputResolutionIndex"
     static let jpegQualityKey = "pano.jpegQuality"
 
     struct Resolution: Identifiable, Hashable {
@@ -94,12 +94,19 @@ enum PanoSettings {
         Resolution(label: "8192 × 4096 (max detail)", width: 8192, height: 4096)
     ]
 
+    struct ResolutionChoice: Identifiable {
+        let id: Int
+        let resolution: Resolution
+    }
+    static var resolutionChoices: [ResolutionChoice] {
+        resolutions.enumerated().map { ResolutionChoice(id: $0.offset, resolution: $0.element) }
+    }
+
     static var outputSize: (width: Int, height: Int) {
-        let stored = UserDefaults.standard.string(forKey: resolutionKey) ?? "4096x2048"
-        for r in resolutions where "\(r.width)x\(r.height)" == stored {
-            return (r.width, r.height)
-        }
-        return (4096, 2048)
+        let idx = UserDefaults.standard.integer(forKey: resolutionIndexKey)
+        let safe = (idx >= 0 && idx < resolutions.count) ? idx : 0
+        let r = resolutions[safe]
+        return (r.width, r.height)
     }
 
     static var jpegQuality: CGFloat {

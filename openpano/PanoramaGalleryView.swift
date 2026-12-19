@@ -305,16 +305,16 @@ enum PlaceNameResolver {
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
-    @AppStorage(PanoSettings.resolutionKey) private var resolution: String = "4096x2048"
+    @AppStorage(PanoSettings.resolutionIndexKey) private var resolutionIndex: Int = 0
     @AppStorage(PanoSettings.jpegQualityKey) private var jpegQuality: Double = 0.95
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Output resolution") {
-                    Picker("Resolution", selection: $resolution) {
-                        ForEach(PanoSettings.resolutions) { r in
-                            Text(r.label).tag("\\(r.width)x\\(r.height)")
+                    Picker("Resolution", selection: $resolutionIndex) {
+                        ForEach(PanoSettings.resolutionChoices) { choice in
+                            Text(choice.resolution.label).tag(choice.id)
                         }
                     }
                     .pickerStyle(.inline)
