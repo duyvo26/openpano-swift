@@ -517,9 +517,19 @@ struct Panorama360CaptureView: View {
                         .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
                 } else {
                     // === Portrait layout (before first capture) ===
-                    rotatePhonePrompt
-                        .transition(.opacity)
-                        .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                    if !PanoSettings.isPortrait {
+                        rotatePhonePrompt
+                            .transition(.opacity)
+                            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                    } else {
+                        Text("Giữ máy dọc, nhấn Bắt đầu auto (rig)")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding()
+                            .background(Color.black.opacity(0.6))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                    }
 
                     if rig.isConnected && totalPhotoCount == 0 {
                         VStack(spacing: 12) {

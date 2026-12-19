@@ -325,24 +325,24 @@ struct SettingsView: View {
                 }
 
                 Section("Chất lượng JPEG") {
-                    Picker("Quality", selection: $jpegQuality) {
+                    Picker("Chất lượng", selection: $jpegQuality) {
                         Text("0.90").tag(0.9)
                         Text("0.95").tag(0.95)
-                        Text("1.00 (lossless-ish)").tag(1.0)
+                        Text("1.00 (gần như không mất)").tag(1.0)
                     }
                     .pickerStyle(.segmented)
                 }
 
                 Section("Hướng chụp") {
-                    Picker("Orientation", selection: $orientation) {
-                        Text("Landscape").tag(0)
-                        Text("Portrait").tag(1)
+                    Picker("Hướng", selection: $orientation) {
+                        Text("Ngang").tag(0)
+                        Text("Dọc").tag(1)
                     }
                     .pickerStyle(.segmented)
                 }
 
                 Section {
-                    Text("Settings apply to the next capture. Existing panoramas are unaffected.")
+                    Text("Cài đặt áp dụng cho lần chụp tiếp theo. Panorama cũ không bị ảnh hưởng.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -351,7 +351,7 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button("Xong") { dismiss() }
                 }
             }
         }
