@@ -19,12 +19,16 @@ enum CaptureRow: Int, CaseIterable {
     case middle = 0
     case top = 1
     case bottom = 2
+    case zenith = 3
+    case nadir = 4
 
     var targetPitch: Float {
         switch self {
         case .middle: return 0
         case .top: return .pi / 4       // +45°
         case .bottom: return -.pi / 4   // -45°
+        case .zenith: return .pi / 2    // +90°
+        case .nadir: return -.pi / 2    // -90°
         }
     }
 
@@ -32,6 +36,7 @@ enum CaptureRow: Int, CaseIterable {
         switch self {
         case .middle: return 12
         case .top, .bottom: return 8
+        case .zenith, .nadir: return 1
         }
     }
 
@@ -39,27 +44,37 @@ enum CaptureRow: Int, CaseIterable {
         switch self {
         case .middle: return .pi / 6    // 30°
         case .top, .bottom: return .pi / 4  // 45°
+        case .zenith, .nadir: return .pi * 2
         }
     }
 
-    var pitchTolerance: Float { 0.17 } // ~10°
+    var pitchTolerance: Float {
+        switch self {
+        case .zenith, .nadir: return 0.26 // ~15°
+        default: return 0.17 // ~10°
+        }
+    }
 
     var displayName: String {
         switch self {
         case .middle: return "Level"
         case .top: return "Up"
         case .bottom: return "Down"
+        case .zenith: return "Zenith"
+        case .nadir: return "Nadir"
         }
     }
 
-    /// Capture order: middle first, then top, then bottom
-    static var captureOrder: [CaptureRow] { [.middle, .top, .bottom] }
+    /// Capture order: middle, top, zenith, bottom, nadir
+    static var captureOrder: [CaptureRow] { [.middle, .top, .zenith, .bottom, .nadir] }
 
     var nextRow: CaptureRow? {
         switch self {
         case .middle: return .top
-        case .top: return .bottom
-        case .bottom: return nil
+        case .top: return .zenith
+        case .zenith: return .bottom
+        case .bottom: return .nadir
+        case .nadir: return nil
         }
     }
 
@@ -414,7 +429,7 @@ struct Panorama360CaptureView: View {
                     // === Landscape capture layout ===
 
                     // Row counter — center top (in landscape: right edge center = top center)
-                    Text("Row \(activeRow.rowIndex)/3")
+                    Text("Row \(activeRow.rowIndex)/\(CaptureRow.allCases.count)")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
                         .padding(.horizontal, 16)
