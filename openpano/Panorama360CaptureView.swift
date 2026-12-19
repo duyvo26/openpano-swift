@@ -145,6 +145,7 @@ struct Panorama360CaptureView: View {
     @State private var useRig = false
     @State private var autoCapturing = false
     @State private var rigStatus = ""
+    @State private var rigMode = false
 
     private let captureFeedback = UIImpactFeedbackGenerator(style: .rigid)
     private let successFeedback = UINotificationFeedbackGenerator()
@@ -180,7 +181,11 @@ struct Panorama360CaptureView: View {
                 )
                 .ignoresSafeArea()
 
-                captureOverlay
+                if rigMode {
+                    rigPanelOverlay
+                } else {
+                    captureOverlay
+                }
             }
         }
         .alert("Ghép ảnh thất bại", isPresented: $showError) {
@@ -423,6 +428,42 @@ struct Panorama360CaptureView: View {
     private var isPanning: Bool { totalPhotoCount > 0 }
 
     @ViewBuilder
+    private var rigPanelOverlay: some View {
+        VStack(spacing: 20) {
+            Text(rig.isConnected ? "Rig đã kết nối" : "Chưa kết nối rig")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundColor(.white)
+
+            if rig.isConnected {
+                if autoCapturing {
+                    Text(rigStatus.isEmpty ? "Đang auto capture..." : rigStatus)
+                        .font(.system(size: 14))
+                        .foregroundColor(.yellow)
+                } else {
+                    Button(action: startAutoCapture) {
+                        Text("Bắt đầu auto capture")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 32)
+                            .padding(.vertical, 16)
+                            .background(Capsule().fill(Color.white))
+                    }
+                }
+            } else {
+                Button(action: { Task { await rig.connect() } }) {
+                    Text("Kết nối rig")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundColor(.black)
+                        .padding(.horizontal, 32)
+                        .padding(.vertical, 16)
+                        .background(Capsule().fill(Color.white))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.black.opacity(0.3))
+    }
+
     private var captureOverlay: some View {
         GeometryReader { geometry in
             ZStack {
@@ -436,6 +477,17 @@ struct Panorama360CaptureView: View {
                                 .frame(width: 44, height: 44)
                                 .background(Color.black.opacity(0.4))
                                 .clipShape(Circle())
+                        }
+
+                        // Mode toggle (manual / rig)
+                        Button(action: { rigMode.toggle() }) {
+                            Text(rigMode ? "Rig" : "Thủ công")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(Color.black.opacity(0.4))
+                                .clipShape(Capsule())
                         }
 
                         // Rig connect toggle
