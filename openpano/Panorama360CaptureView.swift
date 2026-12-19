@@ -18,16 +18,20 @@ import CoreLocation
 enum CaptureRow: Int, CaseIterable {
     case middle = 0
     case top = 1
-    case bottom = 2
+    case upper = 2
     case zenith = 3
-    case nadir = 4
+    case bottom = 4
+    case lower = 5
+    case nadir = 6
 
     var targetPitch: Float {
         switch self {
         case .middle: return 0
         case .top: return .pi / 4       // +45°
-        case .bottom: return -.pi / 4   // -45°
+        case .upper: return .pi * 5 / 12 // +75°
         case .zenith: return .pi / 2    // +90°
+        case .bottom: return -.pi / 4   // -45°
+        case .lower: return -.pi * 5 / 12 // -75°
         case .nadir: return -.pi / 2    // -90°
         }
     }
@@ -35,7 +39,7 @@ enum CaptureRow: Int, CaseIterable {
     var photoCount: Int {
         switch self {
         case .middle: return 12
-        case .top, .bottom: return 8
+        case .top, .upper, .bottom, .lower: return 8
         case .zenith, .nadir: return 1
         }
     }
@@ -43,7 +47,7 @@ enum CaptureRow: Int, CaseIterable {
     var yawInterval: Float {
         switch self {
         case .middle: return .pi / 6    // 30°
-        case .top, .bottom: return .pi / 4  // 45°
+        case .top, .upper, .bottom, .lower: return .pi / 4  // 45°
         case .zenith, .nadir: return .pi * 2
         }
     }
@@ -59,21 +63,25 @@ enum CaptureRow: Int, CaseIterable {
         switch self {
         case .middle: return "Level"
         case .top: return "Up"
-        case .bottom: return "Down"
+        case .upper: return "Upper"
         case .zenith: return "Zenith"
+        case .bottom: return "Down"
+        case .lower: return "Lower"
         case .nadir: return "Nadir"
         }
     }
 
-    /// Capture order: middle, top, zenith, bottom, nadir
-    static var captureOrder: [CaptureRow] { [.middle, .top, .zenith, .bottom, .nadir] }
+    /// Capture order: middle, top, upper, zenith, bottom, lower, nadir
+    static var captureOrder: [CaptureRow] { [.middle, .top, .upper, .zenith, .bottom, .lower, .nadir] }
 
     var nextRow: CaptureRow? {
         switch self {
         case .middle: return .top
-        case .top: return .zenith
+        case .top: return .upper
+        case .upper: return .zenith
         case .zenith: return .bottom
-        case .bottom: return .nadir
+        case .bottom: return .lower
+        case .lower: return .nadir
         case .nadir: return nil
         }
     }
