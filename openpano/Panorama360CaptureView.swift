@@ -144,6 +144,7 @@ struct Panorama360CaptureView: View {
     @State private var rig = ESP32RigController()
     @State private var useRig = false
     @State private var autoCapturing = false
+    @State private var rigStatus = ""
 
     private let captureFeedback = UIImpactFeedbackGenerator(style: .rigid)
     private let successFeedback = UINotificationFeedbackGenerator()
@@ -520,16 +521,35 @@ struct Panorama360CaptureView: View {
                         .transition(.opacity)
                         .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
 
-                    if rig.isConnected && totalPhotoCount == 0 && !autoCapturing {
-                        Button(action: startAutoCapture) {
-                            Text("Bắt đầu auto (rig)")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundColor(.black)
-                                .padding(.horizontal, 28)
-                                .padding(.vertical, 14)
-                                .background(Capsule().fill(Color.white))
+                    if rig.isConnected && totalPhotoCount == 0 {
+                        VStack(spacing: 12) {
+                            Text(autoCapturing ? "Đang auto capture..." : "Rig đã kết nối")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .background(Color.black.opacity(0.6))
+                                .clipShape(Capsule())
+                            if !autoCapturing {
+                                Button(action: startAutoCapture) {
+                                    Text("Bắt đầu auto capture")
+                                        .font(.system(size: 17, weight: .semibold))
+                                        .foregroundColor(.black)
+                                        .padding(.horizontal, 28)
+                                        .padding(.vertical, 14)
+                                        .background(Capsule().fill(Color.white))
+                                }
+                            }
+                            if !rigStatus.isEmpty {
+                                Text(rigStatus)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(.yellow)
+                                    .padding(8)
+                                    .background(Color.black.opacity(0.6))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                            }
                         }
-                        .position(x: geometry.size.width / 2, y: geometry.size.height - 120)
+                        .position(x: geometry.size.width / 2, y: geometry.size.height - 160)
                     }
                 }
             }
@@ -882,8 +902,10 @@ struct Panorama360CaptureView: View {
     private func startAutoCapture() {
         guard rig.isConnected, !autoCapturing else { return }
         autoCapturing = true
+        rigStatus = "Đang home..."
         Task {
             await rig.home()
+            await MainActor.run { rigStatus = "Đang capture..." }
             try? await Task.sleep(nanoseconds: 500_000_000)
 
             for row in CaptureRow.captureOrder {
@@ -898,6 +920,7 @@ struct Panorama360CaptureView: View {
                         if yawDeg < 0 { yawDeg += 360 }
                     }
 
+                    await MainActor.run { rigStatus = "Hàng \(row.displayName) - ảnh \(i+1)/\(row.photoCount)" }
                     _ = await rig.moveT(degrees: pitchDeg)
                     _ = await rig.moveB(degrees: yawDeg)
                     try? await Task.sleep(nanoseconds: 400_000_000)
@@ -907,7 +930,7 @@ struct Panorama360CaptureView: View {
                 }
             }
 
-            await MainActor.run { autoCapturing = false }
+            await MainActor.run { autoCapturing = false; rigStatus = "Hoàn tất" }
         }
     }
 
