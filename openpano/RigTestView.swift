@@ -11,6 +11,7 @@ struct RigTestView: View {
     @State private var targetB: Double = 0
     @State private var targetT: Double = 90
     @State private var rawCommand: String = "GET_STATUS"
+    @AppStorage(ESP32RigController.hostKey) private var host: String = "192.168.4.1"
 
     var body: some View {
         Form {
@@ -27,7 +28,10 @@ struct RigTestView: View {
                         }
                     }
                 }
-                Text("Wi-Fi phải là ESP32_PANO, thiết bị ở 192.168.4.1:80")
+                TextField("IP ESP32", text: $host)
+                    .keyboardType(.numbersAndPunctuation)
+                    .autocorrectionDisabled()
+                Text("Wi-Fi phải là ESP32_PANO (mặc định 192.168.4.1:80)")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -94,10 +98,24 @@ struct RigTestView: View {
         }
         .navigationTitle("Test Rig")
         .onAppear {
+            rig.onReceive = { line in
+                DispatchQueue.main.async { append("<<< \(line)") }
+            }
+            rig.onSendError = { err in
+                DispatchQueue.main.async { append("SEND ERR: \(err)") }
+            }
             if !rig.isConnected {
                 Task {
+                    append("connecting to \(host)...")
                     await rig.connect()
-                    append("onAppear state: \(rig.state)")
+                    append("state: \(rig.state), connected=\(rig.isConnected)")
+                    if rig.isConnected {
+                        if let s = await rig.getStatus() {
+                            append("GET_STATUS -> B=\(s.0) T=\(s.1)")
+                        } else {
+                            append("GET_STATUS -> nil (ESP32 không phản hồi)")
+                        }
+                    }
                 }
             }
         }

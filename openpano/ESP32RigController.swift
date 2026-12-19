@@ -15,12 +15,20 @@ final class ESP32RigController {
     static let shared = ESP32RigController()
 
     private var connection: NWConnection?
-    private let host = "192.168.4.1"
+    static let hostKey = "pano.rigHost"
+    private var host: String {
+        let v = UserDefaults.standard.string(forKey: Self.hostKey)
+        return (v?.isEmpty == false) ? v! : "192.168.4.1"
+    }
     private let port: UInt16 = 80
 
     private var receiveBuffer = ""
     private var lineQueue: [String] = []
     private var waiter: ((String) -> Bool, CheckedContinuation<String?, Never>)?
+
+    /// Debug hooks (used by RigTestView).
+    var onReceive: ((String) -> Void)?
+    var onSendError: ((String) -> Void)?
 
     var isConnected: Bool {
         if case .connected = state { return true }
@@ -91,6 +99,7 @@ final class ESP32RigController {
             let line = String(receiveBuffer[..<nl]).trimmingCharacters(in: .whitespacesAndNewlines)
             receiveBuffer = String(receiveBuffer[receiveBuffer.index(after: nl)...])
             guard !line.isEmpty else { continue }
+            onReceive?(line)
             lineQueue.append(line)
             trySatisfyWaiter()
         }
@@ -108,7 +117,11 @@ final class ESP32RigController {
     func sendAndWait(match: @escaping (String) -> Bool, command: String, timeout: TimeInterval = 30) async -> String? {
         guard let conn = connection, isConnected else { return nil }
         let data = (command + "\n").data(using: .utf8)!
-        conn.send(content: data, completion: .contentProcessed { _ in })
+        conn.send(content: data, completion: .contentProcessed { [weak self] error in
+            if let error {
+                DispatchQueue.main.async { self?.onSendError?("\(error)") }
+            }
+        })
 
         return await withCheckedContinuation { cont in
             self.waiter = (match, cont)
