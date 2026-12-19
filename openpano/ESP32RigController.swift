@@ -33,12 +33,12 @@ final class ESP32RigController {
             guard let self else { return }
             switch newState {
             case .ready:
-                self.state = .connected
+                DispatchQueue.main.async { self.state = .connected }
                 self.startReceiving(conn)
             case .failed(let err):
-                self.state = .error(err.localizedDescription)
+                DispatchQueue.main.async { self.state = .error(err.localizedDescription) }
             case .cancelled:
-                self.state = .disconnected
+                DispatchQueue.main.async { self.state = .disconnected }
             default: break
             }
         }
