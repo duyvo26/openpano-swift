@@ -519,6 +519,18 @@ struct Panorama360CaptureView: View {
                     rotatePhonePrompt
                         .transition(.opacity)
                         .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+
+                    if rig.isConnected && totalPhotoCount == 0 && !autoCapturing {
+                        Button(action: startAutoCapture) {
+                            Text("Bắt đầu auto (rig)")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 28)
+                                .padding(.vertical, 14)
+                                .background(Capsule().fill(Color.white))
+                        }
+                        .position(x: geometry.size.width / 2, y: geometry.size.height - 120)
+                    }
                 }
             }
             .animation(.easeInOut(duration: 0.4), value: isPanning)
