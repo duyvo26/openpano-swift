@@ -9,6 +9,12 @@ xcuserdata/
 # macOS
 .DS_Store
 
+# Scratch / temp
+_tmp/
+
+# SSH vault (local-only)
+.ssh-vault/
+
 # Swift Package Manager
 .build/
 .swiftpm/
