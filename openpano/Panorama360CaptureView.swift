@@ -966,9 +966,13 @@ struct Panorama360CaptureView: View {
         autoCapturing = true
         rigStatus = "Đang home..."
         Task {
-            await rig.home()
+            let ok = await rig.home()
+            guard ok else {
+                await MainActor.run { rigStatus = "Home thất bại/timeout"; autoCapturing = false }
+                return
+            }
             await MainActor.run { rigStatus = "Đang capture..." }
-            try? await Task.sleep(nanoseconds: 500_000_000)
+            try? await Task.sleep(nanoseconds: 200_000_000)
 
             for row in CaptureRow.captureOrder {
                 let pitchDeg = Int((90.0 - row.targetPitch * 180.0 / .pi).rounded())
@@ -983,9 +987,13 @@ struct Panorama360CaptureView: View {
                     }
 
                     await MainActor.run { rigStatus = "Hàng \(row.displayName) - ảnh \(i+1)/\(row.photoCount)" }
-                    _ = await rig.moveT(degrees: pitchDeg)
-                    _ = await rig.moveB(degrees: yawDeg)
-                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    let tOk = await rig.moveT(degrees: pitchDeg)
+                    let bOk = await rig.moveB(degrees: yawDeg)
+                    if !tOk || !bOk {
+                        await MainActor.run { rigStatus = "Di chuyển thất bại/timeout"; autoCapturing = false }
+                        return
+                    }
+                    try? await Task.sleep(nanoseconds: 150_000_000)
 
                     await MainActor.run { performCapture() }
                     try? await Task.sleep(nanoseconds: 300_000_000)

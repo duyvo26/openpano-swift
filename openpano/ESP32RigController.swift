@@ -2,9 +2,6 @@
 //  ESP32RigController.swift
 //  openpano
 //
-//  Controls an ESP32-based panorama rig over Wi-Fi (TCP, port 80).
-//  The rig exposes an AP "ESP32_PANO" and accepts text commands.
-//
 
 import Foundation
 import Network
@@ -17,8 +14,10 @@ final class ESP32RigController {
     private var connection: NWConnection?
     private let host = "192.168.4.1"
     private let port: UInt16 = 80
+
     private var receiveBuffer = ""
-    private var pendingContinuation: CheckedContinuation<String?, Never>?
+    private var lineQueue: [String] = []
+    private var waiter: ((String) -> Bool, CheckedContinuation<String?, Never>)?
 
     var isConnected: Bool {
         if case .connected = state { return true }
@@ -40,17 +39,18 @@ final class ESP32RigController {
                 self.state = .error(err.localizedDescription)
             case .cancelled:
                 self.state = .disconnected
-            default:
-                break
+            default: break
             }
         }
         conn.start(queue: .global())
 
-        // wait up to 5s for ready
         for _ in 0..<50 {
             if case .connected = state { return }
             if case .error = state { return }
             try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        if isConnected {
+            _ = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "SET_B_SPEED|5000", timeout: 3)
         }
     }
 
@@ -58,6 +58,11 @@ final class ESP32RigController {
         connection?.cancel()
         connection = nil
         state = .disconnected
+        lineQueue.removeAll()
+        if let w = waiter {
+            waiter = nil
+            w.1.resume(returning: nil)
+        }
     }
 
     private func startReceiving(_ conn: NWConnection) {
@@ -79,52 +84,63 @@ final class ESP32RigController {
         while let nl = receiveBuffer.firstIndex(of: "\n") {
             let line = String(receiveBuffer[..<nl]).trimmingCharacters(in: .whitespacesAndNewlines)
             receiveBuffer = String(receiveBuffer[receiveBuffer.index(after: nl)...])
-            if !line.isEmpty {
-                if let cont = pendingContinuation {
-                    pendingContinuation = nil
-                    cont.resume(returning: line)
-                }
-            }
+            guard !line.isEmpty else { continue }
+            lineQueue.append(line)
+            trySatisfyWaiter()
         }
     }
 
-    /// Send a command and wait for a single response line (timeout seconds).
-    func sendAndWait(_ command: String, timeout: TimeInterval = 30) async -> String? {
+    private func trySatisfyWaiter() {
+        guard let (pred, cont) = waiter else { return }
+        if let idx = lineQueue.firstIndex(where: pred) {
+            let line = lineQueue.remove(at: idx)
+            waiter = nil
+            cont.resume(returning: line)
+        }
+    }
+
+    private func sendAndWait(match: @escaping (String) -> Bool, command: String, timeout: TimeInterval = 30) async -> String? {
         guard let conn = connection, isConnected else { return nil }
         let data = (command + "\n").data(using: .utf8)!
         conn.send(content: data, completion: .contentProcessed { _ in })
 
         return await withCheckedContinuation { cont in
-            self.pendingContinuation = cont
+            self.waiter = (match, cont)
+            // check already queued
+            self.trySatisfyWaiter()
             Task {
                 try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                if self.pendingContinuation != nil {
-                    self.pendingContinuation = nil
+                if self.waiter != nil {
+                    self.waiter = nil
                     cont.resume(returning: nil)
                 }
             }
         }
     }
 
-    // MARK: - High-level helpers
+    // MARK: - High-level
 
-    func home() async { _ = await sendAndWait("HOME") }
-    func stop() async { _ = await sendAndWait("STOP") }
+    func home() async -> Bool {
+        let resp = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "HOME")
+        return resp == "MOVEDONE"
+    }
+
+    func stop() async { _ = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "STOP", timeout: 5) }
 
     func moveT(degrees: Int) async -> Bool {
         let clamped = max(0, min(180, degrees))
-        let resp = await sendAndWait("MOVE_T|\(clamped)")
+        let resp = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "MOVE_T|\(clamped)")
         return resp == "MOVEDONE"
     }
 
     func moveB(degrees: Int) async -> Bool {
         let clamped = max(0, min(360, degrees))
-        let resp = await sendAndWait("MOVE_B|\(clamped)")
+        let resp = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "MOVE_B|\(clamped)")
         return resp == "MOVEDONE"
     }
 
     func getStatus() async -> (Int, Int)? {
-        guard let resp = await sendAndWait("GET_STATUS") else { return nil }
+        guard let resp = await sendAndWait(match: { $0.hasPrefix("STATUS|") }, command: "GET_STATUS", timeout: 5) else { return nil }
         let parts = resp.split(separator: "|")
         guard parts.count == 3, parts[0] == "STATUS",
               let b = Int(parts[1]), let t = Int(parts[2]) else { return nil }
