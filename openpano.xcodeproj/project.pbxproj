@@ -261,6 +261,7 @@
 				INFOPLIST_KEY_NSCameraUsageDescription = "OpenPano uses the camera to capture 360° panoramas.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "OpenPano tags each panorama with the location where it was captured.";
 				INFOPLIST_KEY_NSMotionUsageDescription = "OpenPano uses device motion so you can look around panoramas by moving your phone.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "OpenPano connects to the ESP32 panorama rig over local Wi-Fi.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "OpenPano saves your finished panoramas to your photo library.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -302,6 +303,7 @@
 				INFOPLIST_KEY_NSCameraUsageDescription = "OpenPano uses the camera to capture 360° panoramas.";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "OpenPano tags each panorama with the location where it was captured.";
 				INFOPLIST_KEY_NSMotionUsageDescription = "OpenPano uses device motion so you can look around panoramas by moving your phone.";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "OpenPano connects to the ESP32 panorama rig over local Wi-Fi.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "OpenPano saves your finished panoramas to your photo library.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

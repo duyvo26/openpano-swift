@@ -307,6 +307,7 @@ struct SettingsView: View {
 
     @AppStorage(PanoSettings.resolutionIndexKey) private var resolutionIndex: Int = 0
     @AppStorage(PanoSettings.jpegQualityKey) private var jpegQuality: Double = 0.95
+    @AppStorage(PanoSettings.orientationKey) private var orientation: Int = 0
 
     var body: some View {
         NavigationStack {
@@ -328,6 +329,14 @@ struct SettingsView: View {
                         Text("0.90").tag(0.9)
                         Text("0.95").tag(0.95)
                         Text("1.00 (lossless-ish)").tag(1.0)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section("Capture orientation") {
+                    Picker("Orientation", selection: $orientation) {
+                        Text("Landscape").tag(0)
+                        Text("Portrait").tag(1)
                     }
                     .pickerStyle(.segmented)
                 }

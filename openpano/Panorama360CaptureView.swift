@@ -140,6 +140,11 @@ struct Panorama360CaptureView: View {
     @State private var arSession: ARSession?
     @State private var currentFrame: ARFrame?
 
+    // ESP32 rig
+    @State private var rig = ESP32RigController()
+    @State private var useRig = false
+    @State private var autoCapturing = false
+
     private let captureFeedback = UIImpactFeedbackGenerator(style: .rigid)
     private let successFeedback = UINotificationFeedbackGenerator()
 
@@ -274,7 +279,7 @@ struct Panorama360CaptureView: View {
     private func checkCaptureZone() {
         let pitchDelta = abs(currentPitch - activeRow.targetPitch)
         let pitchOK = pitchDelta < activeRow.pitchTolerance
-        let rollOK = abs(currentRoll) < rollTolerance
+        let rollOK = PanoSettings.isPortrait ? true : abs(currentRoll) < rollTolerance
 
         // First photo in this row: ready if pitch and roll OK
         if activePhotos.isEmpty {
@@ -330,14 +335,30 @@ struct Panorama360CaptureView: View {
         let fullImage = UIImage(cgImage: cgImageOriented)
         let image = fullImage.resizeToFit(maxLength: 800)
 
-        // 2. Raw CGImage (no orientation rotation) for projection
-        let ciImageRaw = CIImage(cvPixelBuffer: pixelBuffer)
+        // 2. Raw CGImage for projection (rotate to portrait if needed)
+        let portrait = PanoSettings.isPortrait
+        let ciImageRaw = portrait
+            ? CIImage(cvPixelBuffer: pixelBuffer).oriented(.right)
+            : CIImage(cvPixelBuffer: pixelBuffer)
         guard let rawCGImage = context.createCGImage(ciImageRaw, from: ciImageRaw.extent) else { return }
 
-        // 3. ARKit camera metadata
+        // 3. ARKit camera metadata (remap intrinsics for portrait)
         let cameraTransform = frame.camera.transform
-        let intrinsics = frame.camera.intrinsics
-        let imageResolution = frame.camera.imageResolution
+        var intrinsics = frame.camera.intrinsics
+        var imageResolution = frame.camera.imageResolution
+        if portrait {
+            let fx = intrinsics[0][0]
+            let fy = intrinsics[1][1]
+            let cx = intrinsics[2][0]
+            let cy = intrinsics[2][1]
+            let w = imageResolution.width
+            let h = imageResolution.height
+            intrinsics[0][0] = fy
+            intrinsics[1][1] = fx
+            intrinsics[2][0] = Float(h) - 1 - cy
+            intrinsics[2][1] = cx
+            imageResolution = CGSize(width: h, height: w)
+        }
 
         // Record reference position on first capture of the session
         if referencePosition == nil {
@@ -415,7 +436,35 @@ struct Panorama360CaptureView: View {
                                 .background(Color.black.opacity(0.4))
                                 .clipShape(Circle())
                         }
+
+                        // Rig connect toggle
+                        Button(action: {
+                            Task {
+                                if rig.isConnected { rig.disconnect() }
+                                else { await rig.connect() }
+                            }
+                        }) {
+                            Image(systemName: rig.isConnected ? "wifi" : "wifi.slash")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 44, height: 44)
+                                .background(Color.black.opacity(0.4))
+                                .clipShape(Circle())
+                        }
+
                         Spacer()
+
+                        if rig.isConnected && totalPhotoCount == 0 && !autoCapturing {
+                            Button(action: startAutoCapture) {
+                                Text("Auto")
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundColor(.black)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 10)
+                                    .background(Color.white)
+                                    .clipShape(Capsule())
+                            }
+                        }
                         if totalPhotoCount >= 2 {
                             Button(action: performEarlyFinish) {
                                 Text("Done")
@@ -816,6 +865,38 @@ struct Panorama360CaptureView: View {
             completedRows.insert(activeRow)
         }
         performMultiRowStitching()
+    }
+
+    private func startAutoCapture() {
+        guard rig.isConnected, !autoCapturing else { return }
+        autoCapturing = true
+        Task {
+            await rig.home()
+            try? await Task.sleep(nanoseconds: 500_000_000)
+
+            for row in CaptureRow.captureOrder {
+                let pitchDeg = Int((90.0 - row.targetPitch * 180.0 / .pi).rounded())
+                for i in 0..<row.photoCount {
+                    var yawDeg: Int
+                    if row.photoCount == 1 {
+                        yawDeg = 0
+                    } else {
+                        let rot = Float(i) * row.yawInterval
+                        yawDeg = Int((rot * 180.0 / .pi).truncatingRemainder(dividingBy: 360.0))
+                        if yawDeg < 0 { yawDeg += 360 }
+                    }
+
+                    _ = await rig.moveT(degrees: pitchDeg)
+                    _ = await rig.moveB(degrees: yawDeg)
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+
+                    await MainActor.run { performCapture() }
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                }
+            }
+
+            await MainActor.run { autoCapturing = false }
+        }
     }
 
     private func performMultiRowStitching() {
