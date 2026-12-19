@@ -77,6 +77,37 @@ func jpegDataWithMetadata(
     return data as Data
 }
 
+// MARK: - Capture settings (shared keys)
+
+enum PanoSettings {
+    static let resolutionKey = "pano.outputResolution"
+    static let jpegQualityKey = "pano.jpegQuality"
+
+    struct Resolution: Identifiable, Hashable {
+        let id = UUID()
+        let label: String
+        let width: Int
+        let height: Int
+    }
+    static let resolutions: [Resolution] = [
+        Resolution(label: "4096 × 2048 (default)", width: 4096, height: 2048),
+        Resolution(label: "8192 × 4096 (max detail)", width: 8192, height: 4096)
+    ]
+
+    static var outputSize: (width: Int, height: Int) {
+        let stored = UserDefaults.standard.string(forKey: resolutionKey) ?? "4096x2048"
+        for r in resolutions where "\(r.width)x\(r.height)" == stored {
+            return (r.width, r.height)
+        }
+        return (4096, 2048)
+    }
+
+    static var jpegQuality: CGFloat {
+        let v = UserDefaults.standard.double(forKey: jpegQualityKey)
+        return v > 0 ? CGFloat(v) : 0.95
+    }
+}
+
 /// Decodes a downsampled thumbnail from a file without fully decoding the
 /// source image — keeps the gallery grid memory-light for 4096×2048 panoramas.
 func downsampledImage(at url: URL, maxPixelSize: CGFloat) -> UIImage? {

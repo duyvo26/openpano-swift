@@ -78,7 +78,7 @@ final class PanoramaStore {
     @discardableResult
     func add(image: UIImage, coordinate: CLLocationCoordinate2D? = nil) -> Panorama? {
         let createdAt = Date()
-        guard let data = jpegDataWithMetadata(image, coordinate: coordinate, date: createdAt, quality: 0.9) else { return nil }
+        guard let data = jpegDataWithMetadata(image, coordinate: coordinate, date: createdAt, quality: PanoSettings.jpegQuality) else { return nil }
         let id = UUID()
         let timestamp = Int(createdAt.timeIntervalSince1970)
         let url = directory.appendingPathComponent("\(timestamp)_\(id.uuidString).jpg")

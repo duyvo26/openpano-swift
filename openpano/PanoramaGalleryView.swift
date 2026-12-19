@@ -14,6 +14,7 @@ struct PanoramaGalleryView: View {
     @State private var store = PanoramaStore()
     @State private var path: [Route] = []
     @State private var showAbout = false
+    @State private var showSettings = false
 
     private enum Route: Hashable {
         case capture
@@ -48,6 +49,26 @@ struct PanoramaGalleryView: View {
                 }
 
                 captureButton
+
+                // Settings gear
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button { showSettings = true } label: {
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 40, height: 40)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                        .padding(.trailing, 20)
+                        .padding(.top, 16)
+                    }
+                    Spacer()
+                }
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsView()
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: Route.self) { route in
@@ -276,6 +297,55 @@ enum PlaceNameResolver {
         }
         cache[key] = resolved
         return resolved
+    }
+}
+
+// MARK: - Settings
+
+struct SettingsView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    @AppStorage(PanoSettings.resolutionKey) private var resolution: String = "4096x2048"
+    @AppStorage(PanoSettings.jpegQualityKey) private var jpegQuality: Double = 0.95
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Output resolution") {
+                    Picker("Resolution", selection: $resolution) {
+                        ForEach(PanoSettings.resolutions) { r in
+                            Text(r.label).tag("\\(r.width)x\\(r.height)")
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    Text("Higher resolution uses more memory and time.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("JPEG quality") {
+                    Picker("Quality", selection: $jpegQuality) {
+                        Text("0.90").tag(0.9)
+                        Text("0.95").tag(0.95)
+                        Text("1.00 (lossless-ish)").tag(1.0)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section {
+                    Text("Settings apply to the next capture. Existing panoramas are unaffected.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
     }
 }
 

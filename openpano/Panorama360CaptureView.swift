@@ -849,11 +849,12 @@ struct Panorama360CaptureView: View {
             // concurrency, a bare `await projector.project(...)` would otherwise
             // execute on the caller's (Main) executor and freeze the UI.
             let projector = self.projector
+            let outputSize = PanoSettings.outputSize
             let finalImage = await Task.detached(priority: .userInitiated) {
                 await projector.project(
                     captures: captures,
-                    outputWidth: 4096,
-                    outputHeight: 2048
+                    outputWidth: outputSize.width,
+                    outputHeight: outputSize.height
                 )
             }.value
 
