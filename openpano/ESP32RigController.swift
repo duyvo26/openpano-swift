@@ -99,7 +99,7 @@ final class ESP32RigController {
         }
     }
 
-    private func sendAndWait(match: @escaping (String) -> Bool, command: String, timeout: TimeInterval = 30) async -> String? {
+    func sendAndWait(match: @escaping (String) -> Bool, command: String, timeout: TimeInterval = 30) async -> String? {
         guard let conn = connection, isConnected else { return nil }
         let data = (command + "\n").data(using: .utf8)!
         conn.send(content: data, completion: .contentProcessed { _ in })

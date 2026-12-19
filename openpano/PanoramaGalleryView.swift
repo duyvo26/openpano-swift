@@ -343,6 +343,12 @@ struct SettingsView: View {
 
                 Section {
                     Text("Cài đặt áp dụng cho lần chụp tiếp theo. Panorama cũ không bị ảnh hưởng.")
+                }
+
+                Section("Test Rig") {
+                    NavigationLink("Mở trang test servo") {
+                        RigTestView()
+                    }
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
