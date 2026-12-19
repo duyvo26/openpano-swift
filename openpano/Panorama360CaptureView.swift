@@ -141,7 +141,7 @@ struct Panorama360CaptureView: View {
     @State private var currentFrame: ARFrame?
 
     // ESP32 rig
-    @State private var rig = ESP32RigController()
+    @State private var rig = ESP32RigController.shared
     @State private var useRig = false
     @State private var autoCapturing = false
     @State private var rigStatus = ""

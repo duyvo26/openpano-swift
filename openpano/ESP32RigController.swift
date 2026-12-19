@@ -11,6 +11,9 @@ final class ESP32RigController {
     enum State { case disconnected, connecting, connected, error(String) }
     private(set) var state: State = .disconnected
 
+    /// Single shared connection — ESP32 server handles only one client at a time.
+    static let shared = ESP32RigController()
+
     private var connection: NWConnection?
     private let host = "192.168.4.1"
     private let port: UInt16 = 80
@@ -25,6 +28,9 @@ final class ESP32RigController {
     }
 
     func connect() async {
+        connection?.cancel()
+        connection = nil
+        lineQueue.removeAll()
         state = .connecting
         let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
         connection = conn

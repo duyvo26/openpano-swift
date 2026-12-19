@@ -6,7 +6,7 @@
 import SwiftUI
 
 struct RigTestView: View {
-    @State private var rig = ESP32RigController()
+    @State private var rig = ESP32RigController.shared
     @State private var log: [String] = []
     @State private var targetB: Double = 0
     @State private var targetT: Double = 90
