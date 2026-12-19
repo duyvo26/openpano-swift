@@ -157,7 +157,7 @@ struct PanoramaGalleryView: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: "pano.fill")
-                Text("Capture panorama")
+                Text("Chụp panorama")
             }
             .font(.system(size: 17, weight: .semibold))
             .foregroundColor(.white)
@@ -177,9 +177,9 @@ struct PanoramaGalleryView: View {
             Image(systemName: "pano")
                 .font(.system(size: 56))
                 .foregroundStyle(.secondary)
-            Text("No panoramas yet")
+            Text("Chưa có panorama nào")
                 .font(.title3.weight(.semibold))
-            Text("Tap Capture panorama to make your first 360° scene.")
+            Text("Nhấn Chụp panorama để tạo cảnh 360° đầu tiên.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -312,19 +312,19 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Output resolution") {
-                    Picker("Resolution", selection: $resolutionIndex) {
+                Section("Độ phân giải xuất") {
+                    Picker("Độ phân giải", selection: $resolutionIndex) {
                         ForEach(PanoSettings.resolutionChoices) { choice in
                             Text(choice.resolution.label).tag(choice.id)
                         }
                     }
                     .pickerStyle(.inline)
-                    Text("Higher resolution uses more memory and time.")
+                    Text("Độ phân giải cao hơn tốn thêm bộ nhớ và thời gian.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
 
-                Section("JPEG quality") {
+                Section("Chất lượng JPEG") {
                     Picker("Quality", selection: $jpegQuality) {
                         Text("0.90").tag(0.9)
                         Text("0.95").tag(0.95)
@@ -333,7 +333,7 @@ struct SettingsView: View {
                     .pickerStyle(.segmented)
                 }
 
-                Section("Capture orientation") {
+                Section("Hướng chụp") {
                     Picker("Orientation", selection: $orientation) {
                         Text("Landscape").tag(0)
                         Text("Portrait").tag(1)
@@ -347,7 +347,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Settings")
+            .navigationTitle("Cài đặt")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {

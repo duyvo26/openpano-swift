@@ -182,7 +182,7 @@ struct Panorama360CaptureView: View {
                 captureOverlay
             }
         }
-        .alert("Stitching Failed", isPresented: $showError) {
+        .alert("Ghép ảnh thất bại", isPresented: $showError) {
             Button("OK") { }
         } message: {
             Text(errorMessage)
@@ -493,7 +493,7 @@ struct Panorama360CaptureView: View {
                         .padding(.vertical, 8)
                         .background(Color.black.opacity(0.4))
                         .clipShape(Capsule())
-                        .rotationEffect(.degrees(90))
+                        .rotationEffect(.degrees(PanoSettings.isPortrait ? 0 : 90))
                         .position(x: geometry.size.width - 36, y: geometry.size.height / 2)
 
                     // Yellow target capsule — moves with pitch toward center
@@ -506,13 +506,13 @@ struct Panorama360CaptureView: View {
                         Capsule()
                             .fill(Color.yellow.opacity(0.8))
                             .frame(width: 80, height: 18)
-                            .rotationEffect(.degrees(90))
+                            .rotationEffect(.degrees(PanoSettings.isPortrait ? 0 : 90))
                             .position(x: capsuleX, y: geometry.size.height / 2)
                     }
 
                     // Center: arc with capture zone inside + direction arrow + guidance text
                     captureArcCenter
-                        .rotationEffect(.degrees(90))
+                        .rotationEffect(.degrees(PanoSettings.isPortrait ? 0 : 90))
                         .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
                 } else {
                     // === Portrait layout (before first capture) ===
@@ -631,7 +631,7 @@ struct Panorama360CaptureView: View {
                             .trim(from: 0, to: captureProgress)
                             .stroke(Color.yellow, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                             .frame(width: 60, height: 60)
-                            .rotationEffect(.degrees(90))
+                            .rotationEffect(.degrees(PanoSettings.isPortrait ? 0 : 90))
                     }
 
                     // Center crosshair dot
@@ -847,7 +847,7 @@ struct Panorama360CaptureView: View {
                             style: StrokeStyle(lineWidth: 5, lineCap: .round)
                         )
                         .frame(width: 88, height: 88)
-                        .rotationEffect(.degrees(90))
+                        .rotationEffect(.degrees(PanoSettings.isPortrait ? 0 : 90))
                         .animation(.linear(duration: 0.1), value: projectionProgress)
 
                     // Percentage
