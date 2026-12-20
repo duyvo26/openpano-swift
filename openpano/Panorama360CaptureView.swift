@@ -161,9 +161,13 @@ struct Panorama360CaptureView: View {
     private static let manualColumnCount = 12 // 30° per column
 
     private var enabledCaptureRows: [CaptureRow] {
-        let poles = PanoSettings.capturePoles
-        return CaptureRow.captureOrder.filter { row in
-            poles || (row != .zenith && row != .nadir)
+        switch PanoSettings.captureRowMode {
+        case 0:
+            return [.middle, .top, .bottom]
+        case 2:
+            return CaptureRow.captureOrder.filter { $0 != .zenith && $0 != .nadir }
+        default:
+            return CaptureRow.captureOrder
         }
     }
 

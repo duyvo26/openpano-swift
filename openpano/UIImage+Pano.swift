@@ -82,12 +82,15 @@ func jpegDataWithMetadata(
 enum PanoSettings {
     static let resolutionIndexKey = "pano.outputResolutionIndex"
     static let jpegQualityKey = "pano.jpegQuality"
-    static let capturePolesKey = "pano.capturePoles"
+    static let captureModeKey = "pano.captureRowMode"
 
-    static var capturePoles: Bool {
+    /// 0 = original 3 rows (middle/top/bottom, 28 shots)
+    /// 1 = extended 7 rows incl. zenith/nadir (46 shots)
+    /// 2 = extended without zenith/nadir (44 shots)
+    static var captureRowMode: Int {
         let defaults = UserDefaults.standard
-        if defaults.object(forKey: capturePolesKey) == nil { return true }
-        return defaults.bool(forKey: capturePolesKey)
+        if defaults.object(forKey: captureModeKey) == nil { return 1 }
+        return defaults.integer(forKey: captureModeKey)
     }
 
     struct Resolution: Identifiable, Hashable {

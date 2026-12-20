@@ -307,7 +307,7 @@ struct SettingsView: View {
 
     @AppStorage(PanoSettings.resolutionIndexKey) private var resolutionIndex: Int = 0
     @AppStorage(PanoSettings.jpegQualityKey) private var jpegQuality: Double = 0.95
-    @AppStorage(PanoSettings.capturePolesKey) private var capturePoles: Bool = true
+    @AppStorage(PanoSettings.captureModeKey) private var captureRowMode: Int = 1
     @State private var rig = ESP32RigController.shared
 
     private var rigStateText: String {
@@ -352,9 +352,14 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section("Chụp trên / dưới") {
-                    Toggle("Chụp thẳng lên trời & xuống đất (zenith/nadir)", isOn: $capturePoles)
-                    Text("Tắt để bỏ 2 ảnh zenith/nadir (mỗi ảnh 1 tấm), giảm từ 46 còn 44 ảnh.")
+                Section("Kiểu chụp (các hàng)") {
+                    Picker("Kiểu chụp", selection: $captureRowMode) {
+                        Text("3 hàng gốc (28 ảnh)").tag(0)
+                        Text("Mở rộng 7 hàng (46 ảnh)").tag(1)
+                        Text("Mở rộng, bỏ zenith/nadir (44 ảnh)").tag(2)
+                    }
+                    .pickerStyle(.inline)
+                    Text("3 hàng gốc = Level + Up 45° + Down 45° như bản gốc.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
