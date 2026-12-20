@@ -37,8 +37,11 @@ struct RigTestView: View {
             Section("Lệnh nhanh") {
                 HStack {
                     Button("PING") { send("PING") }
+                        .buttonStyle(.borderless)
                     Button("STATUS") { send("STATUS") }
+                        .buttonStyle(.borderless)
                     Button("HOME_T") { send("HOME_T", timeout: 6) }
+                        .buttonStyle(.borderless)
                 }
             }
 
@@ -72,18 +75,21 @@ struct RigTestView: View {
                             append("B_START +1 \(Int(bMag)) -> \(ok)")
                         }
                     }
+                    .buttonStyle(.borderless)
                     Button("B_START -1") {
                         Task {
                             let ok = await rig.bStart(direction: -1, magnitude: Int(bMag))
                             append("B_START -1 \(Int(bMag)) -> \(ok)")
                         }
                     }
+                    .buttonStyle(.borderless)
                     Button("B_STOP") {
                         Task {
                             let ok = await rig.bStop()
                             append("B_STOP -> \(ok)")
                         }
                     }
+                    .buttonStyle(.borderless)
                 }
             }
 

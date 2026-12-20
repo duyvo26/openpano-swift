@@ -164,7 +164,7 @@ final class AutoCaptureRunner {
             let neededSign: Int = errorDeg > 0 ? 1 : -1
             // Pick a firmware direction according to learned positiveDir (default guess: +1 increases yaw).
             let dir = neededSign * (state.positiveDir ?? 1)
-            let mag = abs(errorDeg) > 12 ? 10 : (abs(errorDeg) > 5 ? 6 : 4)
+            let mag = abs(errorDeg) > 12 ? 12 : (abs(errorDeg) > 5 ? 8 : 5)
 
             guard await rig.bStart(direction: dir, magnitude: mag) else { return false }
 

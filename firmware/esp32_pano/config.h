@@ -23,9 +23,10 @@ const unsigned long T_SETTLE_MS = 50;
 
 // ── Servo B (360°, continuous) ────────────────────────────────────────────
 // Driven in microseconds directly (writeMicroseconds), independent of angle mapping.
-// 1500us = stop; 1300us / 1700us = CW / CCW.
-const int SERVO_B_US_STOP = 1500;
-const int SERVO_B_US_PER_MAG = 20;   // ±200us for mag 10
+// Servo neutral is ~1472us (same as old Arduino angle mapping write(90)).
+// 1472us = stop; ±100us at mag 10.
+const int SERVO_B_US_STOP = 1472;
+const int SERVO_B_US_PER_MAG = 10;   // ±100us for mag 10
 const int SERVO_B_DEFAULT_MAG = 10;
 const int SERVO_B_MIN_MAG = 3;
 const int SERVO_B_MAX_MAG = 20;
