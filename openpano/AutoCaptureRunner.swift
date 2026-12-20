@@ -62,13 +62,7 @@ final class AutoCaptureRunner {
 
         runTask = Task { [weak self] in
             guard let self else { return }
-            // Only level the 180° tilt servo (T=90). Do NOT call firmware HOME,
-            // which resets servo B's tracked angle to 0 without physically moving it.
-            let ok = await rig.moveT(degrees: 90)
-            guard !Task.isCancelled else { return self.finish(.cancelled) }
-            guard ok else { return self.finish(.failed("Cân bằng servo T thất bại/timeout")) }
-
-            try? await Task.sleep(nanoseconds: self.homingSettleNs)
+            guard rig.isConnected else { return self.finish(.failed("Chưa kết nối rig")) }
 
             for (index, target) in targets.enumerated() {
                 guard !Task.isCancelled else {
@@ -78,20 +72,20 @@ final class AutoCaptureRunner {
 
                 self.phase = .moving(label: target.label, index: index, total: targets.count)
 
-                let tOk = await rig.moveT(degrees: target.pitchDegrees)
+                guard await self.moveWithRetry(rig: rig, isTilt: true, degrees: target.pitchDegrees) else {
+                    return self.finish(.failed("MOVE_T thất bại: \(target.pitchDegrees)°"))
+                }
                 guard !Task.isCancelled else {
                     await rig.stop()
                     return self.finish(.cancelled)
                 }
 
-                let bOk = await rig.moveB(degrees: target.yawDegrees)
+                guard await self.moveWithRetry(rig: rig, isTilt: false, degrees: target.yawDegrees) else {
+                    return self.finish(.failed("MOVE_B thất bại: \(target.yawDegrees)°"))
+                }
                 guard !Task.isCancelled else {
                     await rig.stop()
                     return self.finish(.cancelled)
-                }
-
-                guard tOk, bOk else {
-                    return self.finish(.failed("Di chuyển thất bại/timeout"))
                 }
 
                 try? await Task.sleep(nanoseconds: self.moveSettleNs)
@@ -104,6 +98,23 @@ final class AutoCaptureRunner {
 
             self.finish(.done)
         }
+    }
+
+    /// Move a servo, retrying once after a reconnect if the command times out.
+    private func moveWithRetry(rig: ESP32RigController, isTilt: Bool, degrees: Int) async -> Bool {
+        let ok = isTilt
+            ? await rig.moveT(degrees: degrees)
+            : await rig.moveB(degrees: degrees)
+        if ok { return true }
+        if Task.isCancelled { return false }
+
+        rig.disconnect()
+        await rig.connect()
+        if !rig.isConnected { return false }
+
+        return isTilt
+            ? await rig.moveT(degrees: degrees)
+            : await rig.moveB(degrees: degrees)
     }
 
     func cancel(rig: ESP32RigController) {

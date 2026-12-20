@@ -36,6 +36,7 @@ final class ESP32RigController {
 
     /// Debug hooks (used by UI test pages).
     var onReceive: ((String) -> Void)?
+    var onSend: ((String) -> Void)?
     var onSendError: ((String) -> Void)?
 
     var isConnected: Bool {
@@ -142,6 +143,7 @@ final class ESP32RigController {
 
     private func sendRaw(_ command: String) {
         guard let conn = connection else { return }
+        onSend?(command)
         let data = (command + "\n").data(using: .utf8)!
         conn.send(content: data, completion: .contentProcessed { [weak self] error in
             guard let error else { return }

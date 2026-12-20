@@ -83,6 +83,12 @@ struct AutoRigOverlay: View {
             .padding()
         }
         .onAppear {
+            rig.onSend = { cmd in
+                DispatchQueue.main.async {
+                    debugLog.append(">>> \(cmd)")
+                    if debugLog.count > 10 { debugLog.removeFirst() }
+                }
+            }
             rig.onReceive = { line in
                 DispatchQueue.main.async {
                     debugLog.append("<<< \(line)")
