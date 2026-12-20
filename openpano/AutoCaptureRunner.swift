@@ -41,7 +41,7 @@ final class AutoCaptureRunner {
     var statusText: String {
         switch phase {
         case .idle: return ""
-        case .homing: return "Đang home..."
+        case .homing: return "Đang cân bằng servo T..."
         case .moving(let label, let index, let total): return "\(label) (\(index + 1)/\(total))"
         case .capturing(let index, let total): return "Đang chụp (\(index + 1)/\(total))"
         case .done: return "Hoàn tất"
@@ -62,9 +62,11 @@ final class AutoCaptureRunner {
 
         runTask = Task { [weak self] in
             guard let self else { return }
-            let ok = await rig.home()
+            // Only level the 180° tilt servo (T=90). Do NOT call firmware HOME,
+            // which resets servo B's tracked angle to 0 without physically moving it.
+            let ok = await rig.moveT(degrees: 90)
             guard !Task.isCancelled else { return self.finish(.cancelled) }
-            guard ok else { return self.finish(.failed("Home thất bại/timeout")) }
+            guard ok else { return self.finish(.failed("Cân bằng servo T thất bại/timeout")) }
 
             try? await Task.sleep(nanoseconds: self.homingSettleNs)
 
