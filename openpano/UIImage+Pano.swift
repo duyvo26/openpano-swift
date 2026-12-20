@@ -82,6 +82,13 @@ func jpegDataWithMetadata(
 enum PanoSettings {
     static let resolutionIndexKey = "pano.outputResolutionIndex"
     static let jpegQualityKey = "pano.jpegQuality"
+    static let capturePolesKey = "pano.capturePoles"
+
+    static var capturePoles: Bool {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: capturePolesKey) == nil { return true }
+        return defaults.bool(forKey: capturePolesKey)
+    }
 
     struct Resolution: Identifiable, Hashable {
         let id = UUID()

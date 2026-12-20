@@ -307,6 +307,7 @@ struct SettingsView: View {
 
     @AppStorage(PanoSettings.resolutionIndexKey) private var resolutionIndex: Int = 0
     @AppStorage(PanoSettings.jpegQualityKey) private var jpegQuality: Double = 0.95
+    @AppStorage(PanoSettings.capturePolesKey) private var capturePoles: Bool = true
     @State private var rig = ESP32RigController.shared
 
     private var rigStateText: String {
@@ -347,6 +348,13 @@ struct SettingsView: View {
                     }
                     .pickerStyle(.inline)
                     Text("Độ phân giải cao hơn tốn thêm bộ nhớ và thời gian.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Chụp trên / dưới") {
+                    Toggle("Chụp thẳng lên trời & xuống đất (zenith/nadir)", isOn: $capturePoles)
+                    Text("Tắt để bỏ 2 ảnh zenith/nadir (mỗi ảnh 1 tấm), giảm từ 46 còn 44 ảnh.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

@@ -160,10 +160,17 @@ struct Panorama360CaptureView: View {
 
     private static let manualColumnCount = 12 // 30° per column
 
+    private var enabledCaptureRows: [CaptureRow] {
+        let poles = PanoSettings.capturePoles
+        return CaptureRow.captureOrder.filter { row in
+            poles || (row != .zenith && row != .nadir)
+        }
+    }
+
     /// Per-row scan: sweep 360° horizontally at each pitch row.
     private var manualPlan: [ManualStep] {
         var plan: [ManualStep] = []
-        for row in CaptureRow.captureOrder {
+        for row in enabledCaptureRows {
             for i in 0..<row.photoCount {
                 plan.append(ManualStep(row: row, column: i, yawOffset: Float(i) * row.yawInterval))
             }
@@ -297,7 +304,9 @@ struct Panorama360CaptureView: View {
         manualPlan.map { step -> AutoCaptureTarget in
             let pitchDeg = Int((90.0 - step.row.targetPitch * 180.0 / .pi).rounded())
             let isPole = abs(step.row.targetPitch) >= Float.pi / 2 - 0.01
-            let label = "Hàng \(step.row.rowIndex)/\(CaptureRow.allCases.count) · \(step.row.displayName)"
+            let rows = enabledCaptureRows
+            let rowNo = (rows.firstIndex(of: step.row) ?? 0) + 1
+            let label = "Hàng \(rowNo)/\(max(rows.count, 1)) · \(step.row.displayName)"
             return AutoCaptureTarget(
                 label: label,
                 pitchDegrees: pitchDeg,
@@ -510,7 +519,9 @@ struct Panorama360CaptureView: View {
     @ViewBuilder
     private func scanVisuals(_ geometry: GeometryProxy) -> some View {
         // Row counter — center top (in landscape: right edge center = top center)
-        Text("Hàng \(activeRow.rowIndex)/\(CaptureRow.allCases.count) · \(activeRow.displayName)")
+        let rows = enabledCaptureRows
+        let rowNo = (rows.firstIndex(of: activeRow) ?? 0) + 1
+        Text("Hàng \(rowNo)/\(max(rows.count, 1)) · \(activeRow.displayName)")
             .font(.system(size: 16, weight: .bold, design: .rounded))
             .foregroundColor(.white)
             .padding(.horizontal, 16)
