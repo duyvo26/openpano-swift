@@ -241,7 +241,7 @@ void loop() {
   bool wasMoving = isTMoving();
   stepT();
   if (wasMoving && !isTMoving()) {
-    tDoneAfter = millis() + T_SETTLE_MS;
+    tDoneAfter = millis();
   }
   if (pendingTSeq.length() > 0 && !isTMoving() && millis() >= tDoneAfter) {
     sendOK(pendingTSeq);
@@ -263,8 +263,8 @@ void loop() {
     startMoveT(SERVO_T_HOME);
   }
 
-  // ── OLED ────────────────────────────────────────────
-  if (millis() - lastDisplayMs > 250) {
+  // ── OLED (only when idle: I2C display update blocks the loop) ──
+  if (!isTMoving() && !isBMoving() && millis() - lastDisplayMs > 1000) {
     lastDisplayMs = millis();
     updateDisplay(getAngleT(), isBMoving(), bleConnected);
   }

@@ -307,7 +307,6 @@ struct SettingsView: View {
 
     @AppStorage(PanoSettings.resolutionIndexKey) private var resolutionIndex: Int = 0
     @AppStorage(PanoSettings.jpegQualityKey) private var jpegQuality: Double = 0.95
-    @AppStorage(PanoSettings.scanModeKey) private var scanMode: Int = 0
     @State private var rig = ESP32RigController.shared
 
     private var rigStateText: String {
@@ -350,14 +349,6 @@ struct SettingsView: View {
                     Text("Độ phân giải cao hơn tốn thêm bộ nhớ và thời gian.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                }
-
-                Section("Kiểu quét") {
-                    Picker("Kiểu quét", selection: $scanMode) {
-                        Text("Snake (dọc rồi ngang)").tag(0)
-                        Text("Từng hàng (ngang 360°)").tag(1)
-                    }
-                    .pickerStyle(.inline)
                 }
 
                 Section("Chất lượng JPEG") {

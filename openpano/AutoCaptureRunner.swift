@@ -87,19 +87,32 @@ final class AutoCaptureRunner {
             let referenceYaw = pose.yaw
             let yawState = YawState()
 
+            // Calibrate tilt direction: which way the sensor pitch changes when
+            // the servo angle increases (mount orientation can be inverted).
+            let pitchAtHome = pose.pitch
+            var tiltSign: Float = -1
+            if await self.commandWithRetry(rig: rig, { await rig.moveT(degrees: 105) }) {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                let dp = pose.pitch - pitchAtHome
+                if abs(dp) > 0.04 {
+                    tiltSign = dp > 0 ? 1 : -1
+                }
+            }
+            RigLog.write("AUTO tiltSign=\(tiltSign)")
+
             for (index, target) in targets.enumerated() {
                 guard !Task.isCancelled else { return await self.cancelRun(rig: rig) }
 
                 self.phase = .moving(label: target.label, index: index, total: targets.count)
 
                 // Tilt: absolute command, verified against ARKit pitch.
-                guard await self.moveTWithRetry(rig: rig, pose: pose, targetPitch: target.targetPitch) else {
+                guard await self.moveTWithRetry(rig: rig, pose: pose, targetPitch: target.targetPitch, tiltSign: tiltSign) else {
                     _ = await rig.bStop()
                     return self.finish(.failed("MOVE_T thất bại: \(target.pitchDegrees)°"))
                 }
 
                 // Yaw: closed loop with ARKit yaw feedback (skip at poles).
-                if !target.isPole && abs(target.yawOffset) > 0.01 {
+                if !target.isPole {
                     let desiredYaw = Self.wrapAngle(referenceYaw + target.yawOffset)
                     guard await self.rotateToYaw(rig: rig, pose: pose, state: yawState, desiredYaw: desiredYaw) else {
                         _ = await rig.bStop()
@@ -137,8 +150,9 @@ final class AutoCaptureRunner {
         return await command()
     }
 
-    private func moveTWithRetry(rig: ESP32RigController, pose: CapturePoseTracker, targetPitch: Float) async -> Bool {
-        let degrees = Int((90.0 - Double(targetPitch) * 180.0 / Double.pi).rounded())
+    private func moveTWithRetry(rig: ESP32RigController, pose: CapturePoseTracker, targetPitch: Float, tiltSign: Float) async -> Bool {
+        var degrees = Int((90.0 + Double(targetPitch) * 180.0 / Double.pi * Double(tiltSign)).rounded())
+        degrees = max(0, min(180, degrees))
         let ok = await commandWithRetry(rig: rig) { await rig.moveT(degrees: degrees) }
         guard ok else { return false }
 

@@ -159,30 +159,8 @@ struct Panorama360CaptureView: View {
 
     private static let manualColumnCount = 12 // 30° per column
 
-    /// Snake scan: for each yaw column, sweep vertically through the rows.
-    /// Even columns sweep bottom→top, odd columns top→bottom.
-    private var snakePlan: [ManualStep] {
-        var plan: [ManualStep] = []
-        for col in 0..<Self.manualColumnCount {
-            let yawOffset = Float(col) * (Float.pi / 6)
-            if col % 2 == 0 {
-                var rows: [CaptureRow] = [.lower, .bottom, .middle, .top, .upper]
-                if col == 0 {
-                    // Start at level so the user can capture immediately after rotating to landscape
-                    rows = [.middle, .top, .upper, .zenith, .bottom, .lower, .nadir]
-                }
-                for r in rows { plan.append(ManualStep(row: r, column: col, yawOffset: yawOffset)) }
-            } else {
-                for r in [CaptureRow.upper, .top, .middle, .bottom, .lower] {
-                    plan.append(ManualStep(row: r, column: col, yawOffset: yawOffset))
-                }
-            }
-        }
-        return plan
-    }
-
-    /// Legacy per-row scan: sweep 360° horizontally at each pitch row.
-    private var rowPlan: [ManualStep] {
+    /// Per-row scan: sweep 360° horizontally at each pitch row.
+    private var manualPlan: [ManualStep] {
         var plan: [ManualStep] = []
         for row in CaptureRow.captureOrder {
             for i in 0..<row.photoCount {
@@ -190,10 +168,6 @@ struct Panorama360CaptureView: View {
             }
         }
         return plan
-    }
-
-    private var manualPlan: [ManualStep] {
-        PanoSettings.isRowScan ? rowPlan : snakePlan
     }
 
     private var currentStep: ManualStep? {
@@ -322,9 +296,7 @@ struct Panorama360CaptureView: View {
         manualPlan.map { step -> AutoCaptureTarget in
             let pitchDeg = Int((90.0 - step.row.targetPitch * 180.0 / .pi).rounded())
             let isPole = abs(step.row.targetPitch) >= Float.pi / 2 - 0.01
-            let label = PanoSettings.isRowScan
-                ? "Hàng \(step.row.rowIndex)/\(CaptureRow.allCases.count) · \(step.row.displayName)"
-                : "Cột \(step.column + 1)/\(Self.manualColumnCount) · \(step.row.displayName)"
+            let label = "Hàng \(step.row.rowIndex)/\(CaptureRow.allCases.count) · \(step.row.displayName)"
             return AutoCaptureTarget(
                 label: label,
                 pitchDegrees: pitchDeg,
@@ -540,9 +512,7 @@ struct Panorama360CaptureView: View {
     @ViewBuilder
     private func scanVisuals(_ geometry: GeometryProxy) -> some View {
         // Row counter — center top (in landscape: right edge center = top center)
-        Text(PanoSettings.isRowScan
-             ? "Hàng \(activeRow.rowIndex)/\(CaptureRow.allCases.count) · \(activeRow.displayName)"
-             : "Cột \(activeColumn + 1)/\(Self.manualColumnCount) · \(activeRow.displayName)")
+        Text("Hàng \(activeRow.rowIndex)/\(CaptureRow.allCases.count) · \(activeRow.displayName)")
             .font(.system(size: 16, weight: .bold, design: .rounded))
             .foregroundColor(.white)
             .padding(.horizontal, 16)
@@ -593,9 +563,7 @@ struct Panorama360CaptureView: View {
     private var captureArcCenter: some View {
         let ringRadius: CGFloat = 90
         let rowPhotos = photosByRow[activeRow] ?? []
-        let ringCount: Int = PanoSettings.isRowScan
-            ? activeRow.photoCount
-            : ((activeRow == .zenith || activeRow == .nadir) ? 1 : Self.manualColumnCount)
+        let ringCount: Int = activeRow.photoCount
         let pitchDelta = currentPitch - activeRow.targetPitch
 
         ZStack {

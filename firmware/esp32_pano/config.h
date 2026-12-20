@@ -15,11 +15,13 @@ const int oledSda = 21;
 const int oledScl = 22;
 
 // ── Servo T (180°, positional) ────────────────────────────────────────────
+// Driven directly to the target angle; the firmware waits a short settle time
+// proportional to the travel distance before replying OK.
 const int SERVO_T_MIN = 0;
 const int SERVO_T_MAX = 180;
 const int SERVO_T_HOME = 90;       // level
-const unsigned long T_STEP_INTERVAL_MS = 10;
-const unsigned long T_SETTLE_MS = 50;
+const unsigned long T_SETTLE_BASE_MS = 120;
+const unsigned long T_SETTLE_MS_PER_DEG = 2;
 
 // ── Servo B (360°, continuous) ────────────────────────────────────────────
 // Driven in microseconds directly (writeMicroseconds), independent of angle mapping.

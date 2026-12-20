@@ -11,9 +11,8 @@ Servo servoB;
 // T state
 int angleT = SERVO_T_HOME;
 int targetT = SERVO_T_HOME;
-int stepDirT = 0;
 bool movingT = false;
-unsigned long lastStepT = 0;
+unsigned long tDoneAt = 0;
 
 // B state
 bool movingB = false;
@@ -39,22 +38,16 @@ void startMoveT(int target) {
     movingT = false;
     return;
   }
+  int delta = abs(target - angleT);
   targetT = target;
-  stepDirT = (target > angleT) ? 1 : -1;
-  lastStepT = millis();
+  angleT = target;
+  servoT.write(targetT);
+  tDoneAt = millis() + T_SETTLE_BASE_MS + (unsigned long)delta * T_SETTLE_MS_PER_DEG;
   movingT = true;
 }
 
 void stepT() {
-  if (!movingT) return;
-  unsigned long now = millis();
-  if (now - lastStepT < T_STEP_INTERVAL_MS) return;
-  lastStepT = now;
-  angleT += stepDirT;
-  servoT.write(angleT);
-  if (angleT == targetT) {
-    servoT.write(targetT);
-    angleT = targetT;
+  if (movingT && millis() >= tDoneAt) {
     movingT = false;
   }
 }

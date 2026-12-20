@@ -82,11 +82,6 @@ func jpegDataWithMetadata(
 enum PanoSettings {
     static let resolutionIndexKey = "pano.outputResolutionIndex"
     static let jpegQualityKey = "pano.jpegQuality"
-    static let scanModeKey = "pano.scanMode" // 0=snake (vertical then horizontal), 1=per-row
-
-    static var isRowScan: Bool {
-        UserDefaults.standard.integer(forKey: scanModeKey) == 1
-    }
 
     struct Resolution: Identifiable, Hashable {
         let id = UUID()
