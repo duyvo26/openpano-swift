@@ -74,8 +74,12 @@ actor EquirectangularProjector {
         weightAccum.initialize(repeating: 0, count: W * H)
         coverageAccum.initialize(repeating: 0, count: W * H)
 
-        // Pre-compute per-capture data
-        let captureData = decodedCaptures.map { PrecomputedCapture(from: $0) }
+        // Pre-compute per-capture data with exposure/gain normalization
+        let refLuma = decodedCaptures.reduce(Float(0)) { $0 + $1.meanLuma } / Float(decodedCaptures.count)
+        let captureData = decodedCaptures.map { decoded in
+            let gain = max(0.6, min(1.6, refLuma / max(decoded.meanLuma, 1)))
+            return PrecomputedCapture(from: decoded, gain: gain)
+        }
 
         let wF = Float(W)
         let hF = Float(H)
@@ -134,9 +138,10 @@ actor EquirectangularProjector {
                     // Bilinear interpolation
                     let (r, g, b) = cap.decoded.sampleBilinear(u: u, v: v)
 
-                    // Angular weight: prefer the capture facing most directly at this direction
+                    // Angular weight: prefer the capture facing most directly at this direction.
+                    // High exponent keeps the blend band narrow, reducing parallax ghosting.
                     let cosAngle = simd_dot(dWorld, cap.opticalAxis)
-                    let angularWeight = powf(max(cosAngle, 0), 32)
+                    let angularWeight = powf(max(cosAngle, 0), 128)
 
                     // Edge feathering: still needed to avoid sampling near image borders
                     let edgeX = min(u, cap.widthF - 1.0 - u) / cap.widthF
@@ -149,9 +154,10 @@ actor EquirectangularProjector {
 
                     guard weight > 0 else { continue }
 
-                    rSum += r * weight
-                    gSum += g * weight
-                    bSum += b * weight
+                    let gain = cap.gain
+                    rSum += r * gain * weight
+                    gSum += g * gain * weight
+                    bSum += b * gain * weight
                     wSum += weight
                     maxEdge = max(maxEdge, edgeWeight)
                 }
@@ -237,6 +243,7 @@ private final class DecodedCapture {
     let cameraTransform: simd_float4x4
     let intrinsics: simd_float3x3
     let imageResolution: CGSize
+    var meanLuma: Float = 1
 
     init?(from capture: OrientedCapture) {
         let cg = capture.cgImage
@@ -265,6 +272,23 @@ private final class DecodedCapture {
         }
 
         context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        // Estimate average luminance for exposure/gain normalization.
+        var sum: Float = 0
+        var count: Float = 0
+        let step = max(1, min(width, height) / 64)
+        var yy = step / 2
+        while yy < height {
+            var xx = step / 2
+            while xx < width {
+                let p = yy * bytesPerRow + xx * 4
+                sum += 0.299 * Float(pixels[p]) + 0.587 * Float(pixels[p + 1]) + 0.114 * Float(pixels[p + 2])
+                count += 1
+                xx += step
+            }
+            yy += step
+        }
+        if count > 0 { meanLuma = max(sum / count, 1) }
     }
 
     deinit {
@@ -318,9 +342,11 @@ private struct PrecomputedCapture: @unchecked Sendable {
     let cy: Float
     let widthF: Float
     let heightF: Float
+    let gain: Float
 
-    init(from decoded: DecodedCapture) {
+    init(from decoded: DecodedCapture, gain: Float) {
         self.decoded = decoded
+        self.gain = gain
 
         // Extract 3x3 rotation from 4x4 transform
         let t = decoded.cameraTransform
