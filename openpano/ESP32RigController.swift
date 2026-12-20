@@ -240,6 +240,13 @@ final class ESP32RigController: NSObject {
         await request("B_STOP", timeout: 3) != nil
     }
 
+    /// Rotate B for an exact signed duration (ms), replies OK when automatically stopped.
+    func bPulse(milliseconds: Int, magnitude: Int = 8) async -> Bool {
+        let ms = max(-3000, min(3000, milliseconds))
+        let mag = max(3, min(20, magnitude))
+        return await request("B_PULSE \(ms) \(mag)", timeout: 6) != nil
+    }
+
     func beep() async -> Bool {
         await request("BEEP", timeout: 3) != nil
     }

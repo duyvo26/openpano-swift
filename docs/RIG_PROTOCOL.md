@@ -27,6 +27,7 @@ servo B and restarts advertising.
 | `HOME_T` | `OK` when reached | Move T (180° servo) to 90° (level) |
 | `MOVE_T <deg>` | `OK` when reached | Move T to 0–180°; `ERR busy` if T is already moving |
 | `B_START <dir> [mag]` | `OK` immediately | Start B (360° servo): `dir` = `+1` or `-1`; optional `mag` 3–20 (default 10) |
+| `B_PULSE <signed_ms> [mag]` | `OK` when stopped | Rotate B for an exact signed duration (30–3000ms), auto-stops and replies OK |
 | `B_STOP` | `OK` | Stop B |
 | `STOP` | `OK` | Alias of `B_STOP` |
 | `BEEP` | `OK` | Short buzzer beep |

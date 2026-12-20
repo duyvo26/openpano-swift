@@ -29,6 +29,8 @@ BLECharacteristic controlChr;
 bool bleConnected = false;
 String pendingTSeq = "";
 unsigned long tDoneAfter = 0;
+String pendingBSeq = "";
+unsigned long bPulseEndMs = 0;
 unsigned long lastDisplayMs = 0;
 
 // Incoming write buffer (filled by BLE callback, consumed in loop).
@@ -98,10 +100,27 @@ void handleCommand(const String &seq, String cmd, String args) {
     int mag = SERVO_B_DEFAULT_MAG;
     if (sp >= 0) mag = args.substring(sp + 1).toInt();
     if (dir != 1 && dir != -1) { sendERR(seq, "bad_dir"); return; }
+    pendingBSeq = "";
     startB(dir, mag);
     sendOK(seq);
+  } else if (cmd == "B_PULSE") {
+    // B_PULSE <signed_ms> [mag] : rotate for an exact duration, reply OK when stopped.
+    int sp = args.indexOf(' ');
+    int durMs = (sp < 0 ? args : args.substring(0, sp)).toInt();
+    int mag = SERVO_B_DEFAULT_MAG;
+    if (sp >= 0) mag = args.substring(sp + 1).toInt();
+    if (pendingBSeq.length() > 0 && millis() < bPulseEndMs) { sendERR(seq, "busy"); return; }
+    int ms = abs(durMs);
+    if (ms < 30) ms = 30;
+    if (ms > 3000) ms = 3000;
+    int dir = durMs >= 0 ? 1 : -1;
+    mag = constrain(mag, SERVO_B_MIN_MAG, SERVO_B_MAX_MAG);
+    startB(dir, mag);
+    pendingBSeq = seq;
+    bPulseEndMs = millis() + (unsigned long)ms;
   } else if (cmd == "B_STOP" || cmd == "STOP") {
     stopB();
+    pendingBSeq = "";
     sendOK(seq);
   } else if (cmd == "BEEP") {
     tone(buzzerPin, 880, 80);
@@ -170,12 +189,14 @@ void setup() {
     bleConnected = true;
     stopB();
     pendingTSeq = "";
+    pendingBSeq = "";
     Serial.println("BLE client connected");
   });
   bleServer.onDisconnect([](BLEServer s, const BLEConnInfo &conn, uint8_t reason) {
     bleConnected = false;
     stopB();
     pendingTSeq = "";
+    pendingBSeq = "";
     Serial.println("BLE client disconnected");
     BLE.startAdvertising();
   });
@@ -246,6 +267,11 @@ void loop() {
   if (pendingTSeq.length() > 0 && !isTMoving() && millis() >= tDoneAfter) {
     sendOK(pendingTSeq);
     pendingTSeq = "";
+  }
+  if (pendingBSeq.length() > 0 && millis() >= bPulseEndMs) {
+    stopB();
+    sendOK(pendingBSeq);
+    pendingBSeq = "";
   }
   tickB();
 

@@ -50,8 +50,10 @@ final class AutoCaptureRunner {
     private let pitchToleranceRad: Float = 0.18
 
     private final class YawState {
-        /// Firmware B_START direction that increases ARKit yaw (+1 or -1).
+        /// Firmware pulse direction (+1/-1) that increases ARKit yaw.
         var positiveDir: Int?
+        /// Measured rotation speed in degrees per millisecond (magnitude).
+        var rateDegPerMs: Float = 0.06
     }
 
     var statusText: String {
@@ -163,71 +165,57 @@ final class AutoCaptureRunner {
         return true
     }
 
-    /// Closed-loop rotation using B_START / B_STOP and ARKit yaw feedback.
+    /// Closed-loop rotation using exact-duration B_PULSE commands and ARKit yaw feedback.
+    /// Confirm current yaw -> if off target, rotate => measure again -> adjust (reverse on overshoot).
     private func rotateToYaw(
         rig: ESP32RigController,
         pose: CapturePoseTracker,
         state: YawState,
         desiredYaw: Float
     ) async -> Bool {
+        // First time: short probe pulse to learn rotation direction and speed.
+        if state.positiveDir == nil {
+            let before = pose.yaw
+            guard await rig.bPulse(milliseconds: 150, magnitude: 8) else { return false }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            let delta = Self.angleDeltaDeg(pose.yaw, before)
+            state.positiveDir = delta >= 0 ? 1 : -1
+            if abs(delta) > 0.3 {
+                state.rateDegPerMs = max(0.005, min(0.4, abs(delta) / 150.0))
+            }
+            RigLog.write("AUTO B probe delta=\(delta) dir=\(state.positiveDir!) rate=\(state.rateDegPerMs)")
+        }
+
         for _ in 0..<6 {
             if Task.isCancelled { return false }
             let errorDeg = Self.angleDeltaDeg(desiredYaw, pose.yaw)
-            if abs(errorDeg) <= yawToleranceDeg { _ = await rig.bStop(); return true }
+            if abs(errorDeg) <= yawToleranceDeg { return true }
 
+            let pd = state.positiveDir ?? 1
             let neededSign: Int = errorDeg > 0 ? 1 : -1
-            // Pick a firmware direction according to learned positiveDir (default guess: +1 increases yaw).
-            let dir = neededSign * (state.positiveDir ?? 1)
-            // Slower pulses make fine positioning predictable; overshoot is corrected in reverse.
-            let mag = abs(errorDeg) > 25 ? 8 : (abs(errorDeg) > 8 ? 5 : 4)
+            let dir = neededSign * pd
+            let rawMs = abs(errorDeg) / max(state.rateDegPerMs, 0.005)
+            let pulseMs = max(40, min(2000, Int(rawMs.rounded())))
 
-            guard await rig.bStart(direction: dir, magnitude: mag) else { return false }
+            let before = pose.yaw
+            guard await rig.bPulse(milliseconds: dir * pulseMs, magnitude: 8) else {
+                _ = await rig.bStop()
+                return false
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
 
-            let startYaw = pose.yaw
-            var lastYaw = startYaw
-            var lastTime = Date()
-            let deadline = Date().addingTimeInterval(4.0)
-
-            while Date() < deadline && !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 40_000_000)
-                let now = Date()
-                let curYaw = pose.yaw
-                let dt = max(now.timeIntervalSince(lastTime), 0.001)
-                let dyaw = Self.angleDeltaDeg(curYaw, lastYaw)
-                let speed = dyaw / Float(dt) // deg/s
-                lastYaw = curYaw
-                lastTime = now
-
-                let movedSinceStart = Self.angleDeltaDeg(curYaw, startYaw)
-
-                // Learn which firmware direction increases yaw on the first movement.
-                if state.positiveDir == nil && abs(movedSinceStart) > 1.5 {
-                    let movedPositive = movedSinceStart > 0
-                    state.positiveDir = movedPositive ? dir : -dir
-                }
-
-                let remaining = Self.angleDeltaDeg(desiredYaw, curYaw)
-                if abs(remaining) <= yawToleranceDeg { break }
-
-                // If we started moving the wrong way, stop and let the next iteration flip direction.
-                if let pd = state.positiveDir, dir != neededSign * pd, abs(movedSinceStart) > 1.5 {
-                    break
-                }
-
-                // Predictive stop: leave enough angle for ~200ms braking latency.
-                let movingTowardTarget = (speed * remaining) > 0
-                if movingTowardTarget && abs(speed) > 2 {
-                    let predicted = abs(speed) * 0.20
-                    if abs(remaining) <= predicted + yawToleranceDeg * 0.5 { break }
+            let movedDeg = Self.angleDeltaDeg(pose.yaw, before)
+            if abs(movedDeg) > 0.4 {
+                let measured = abs(movedDeg) / Float(pulseMs)
+                if measured > 0.003 && measured < 1.0 {
+                    state.rateDegPerMs = 0.5 * state.rateDegPerMs + 0.5 * measured
                 }
             }
-
-            _ = await rig.bStop()
-            try? await Task.sleep(nanoseconds: 120_000_000)
-
-            let residual = Self.angleDeltaDeg(desiredYaw, pose.yaw)
-            if abs(residual) <= yawToleranceDeg { return true }
-            // Overshoot or undershoot: next iteration starts the servo in the needed direction (reverse if overshot).
+            // If the servo actually moved away from the target, flip the learned direction.
+            if abs(movedDeg) > 1.0 && ((movedDeg > 0) != (errorDeg > 0)) {
+                state.positiveDir = -pd
+            }
+            RigLog.write("AUTO yaw pulse dir=\(dir) ms=\(pulseMs) moved=\(movedDeg) err=\(errorDeg) rate=\(state.rateDegPerMs)")
         }
 
         let finalError = abs(Self.angleDeltaDeg(desiredYaw, pose.yaw))
