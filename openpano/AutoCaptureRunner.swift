@@ -158,7 +158,7 @@ final class AutoCaptureRunner {
     ) async -> Bool {
         for _ in 0..<4 {
             if Task.isCancelled { return false }
-            let errorDeg = Self.wrapAngleDeg(desiredYaw - pose.yaw)
+            let errorDeg = Self.angleDeltaDeg(desiredYaw, pose.yaw)
             if abs(errorDeg) <= yawToleranceDeg { _ = await rig.bStop(); return true }
 
             let neededSign: Int = errorDeg > 0 ? 1 : -1
@@ -178,12 +178,12 @@ final class AutoCaptureRunner {
                 let now = Date()
                 let curYaw = pose.yaw
                 let dt = max(now.timeIntervalSince(lastTime), 0.001)
-                let dyaw = Self.wrapAngleDeg(curYaw - lastYaw)
+                let dyaw = Self.angleDeltaDeg(curYaw, lastYaw)
                 let speed = dyaw / Float(dt) // deg/s
                 lastYaw = curYaw
                 lastTime = now
 
-                let movedSinceStart = Self.wrapAngleDeg(curYaw - startYaw)
+                let movedSinceStart = Self.angleDeltaDeg(curYaw, startYaw)
 
                 // Learn which firmware direction increases yaw on the first movement.
                 if state.positiveDir == nil && abs(movedSinceStart) > 1.5 {
@@ -191,7 +191,7 @@ final class AutoCaptureRunner {
                     state.positiveDir = movedPositive ? dir : -dir
                 }
 
-                let remaining = Self.wrapAngleDeg(desiredYaw - curYaw)
+                let remaining = Self.angleDeltaDeg(desiredYaw, curYaw)
                 if abs(remaining) <= yawToleranceDeg { break }
 
                 // If we started moving the wrong way, stop and let the next iteration flip direction.
@@ -210,11 +210,11 @@ final class AutoCaptureRunner {
             _ = await rig.bStop()
             try? await Task.sleep(nanoseconds: 200_000_000)
 
-            let residual = Self.wrapAngleDeg(desiredYaw - pose.yaw)
+            let residual = Self.angleDeltaDeg(desiredYaw, pose.yaw)
             if abs(residual) <= yawToleranceDeg { return true }
         }
 
-        let finalError = abs(Self.wrapAngleDeg(desiredYaw - pose.yaw))
+        let finalError = abs(Self.angleDeltaDeg(desiredYaw, pose.yaw))
         RigLog.write("AUTO yaw final error=\(finalError) deg")
         return finalError <= yawToleranceDeg * 2.5
     }
@@ -226,11 +226,9 @@ final class AutoCaptureRunner {
         return a
     }
 
-    private static func wrapAngleDeg(_ degrees: Float) -> Float {
-        var d = degrees
-        while d > 180 { d -= 360 }
-        while d < -180 { d += 360 }
-        return d
+    /// Shortest signed difference `to - from` in degrees (inputs in radians).
+    private static func angleDeltaDeg(_ to: Float, _ from: Float) -> Float {
+        wrapAngle(to - from) * 180.0 / .pi
     }
 
     func cancel(rig: ESP32RigController) {
