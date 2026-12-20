@@ -156,29 +156,46 @@ struct Panorama360CaptureView: View {
     struct ManualStep: Equatable {
         let row: CaptureRow
         let column: Int
+        let yawOffset: Float // radians relative to reference yaw
     }
 
     private static let manualColumnCount = 12 // 30° per column
 
     /// Snake scan: for each yaw column, sweep vertically through the rows.
     /// Even columns sweep bottom→top, odd columns top→bottom.
-    private var manualPlan: [ManualStep] {
+    private var snakePlan: [ManualStep] {
         var plan: [ManualStep] = []
         for col in 0..<Self.manualColumnCount {
+            let yawOffset = Float(col) * (Float.pi / 6)
             if col % 2 == 0 {
                 var rows: [CaptureRow] = [.lower, .bottom, .middle, .top, .upper]
                 if col == 0 {
                     rows.insert(.nadir, at: 0)
                     rows.append(.zenith)
                 }
-                for r in rows { plan.append(ManualStep(row: r, column: col)) }
+                for r in rows { plan.append(ManualStep(row: r, column: col, yawOffset: yawOffset)) }
             } else {
                 for r in [CaptureRow.upper, .top, .middle, .bottom, .lower] {
-                    plan.append(ManualStep(row: r, column: col))
+                    plan.append(ManualStep(row: r, column: col, yawOffset: yawOffset))
                 }
             }
         }
         return plan
+    }
+
+    /// Legacy per-row scan: sweep 360° horizontally at each pitch row.
+    private var rowPlan: [ManualStep] {
+        var plan: [ManualStep] = []
+        for row in CaptureRow.captureOrder {
+            for i in 0..<row.photoCount {
+                plan.append(ManualStep(row: row, column: i, yawOffset: Float(i) * row.yawInterval))
+            }
+        }
+        return plan
+    }
+
+    private var manualPlan: [ManualStep] {
+        PanoSettings.isRowScan ? rowPlan : snakePlan
     }
 
     private var currentStep: ManualStep? {
@@ -265,9 +282,8 @@ struct Panorama360CaptureView: View {
     }
 
     private var nextCaptureAngle: Float? {
-        guard let refYaw = manualReferenceYaw else { return nil }
-        let targetRotation = Float(activeColumn) * (Float.pi / 6) // 30° per column
-        var targetYaw = refYaw + targetRotation
+        guard let refYaw = manualReferenceYaw, let step = currentStep else { return nil }
+        var targetYaw = refYaw + step.yawOffset
         while targetYaw >= .pi { targetYaw -= .pi * 2 }
         while targetYaw < -.pi { targetYaw += .pi * 2 }
         return targetYaw
@@ -531,7 +547,9 @@ struct Panorama360CaptureView: View {
                     // === Landscape capture layout ===
 
                     // Row counter — center top (in landscape: right edge center = top center)
-                    Text("Cột \(activeColumn + 1)/\(Self.manualColumnCount) · \(activeRow.displayName)")
+                    Text(PanoSettings.isRowScan
+                         ? "Hàng \(activeRow.rowIndex)/\(CaptureRow.allCases.count) · \(activeRow.displayName)"
+                         : "Cột \(activeColumn + 1)/\(Self.manualColumnCount) · \(activeRow.displayName)")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
                         .padding(.horizontal, 16)
@@ -615,7 +633,9 @@ struct Panorama360CaptureView: View {
     private var captureArcCenter: some View {
         let ringRadius: CGFloat = 90
         let rowPhotos = photosByRow[activeRow] ?? []
-        let ringCount: Int = (activeRow == .zenith || activeRow == .nadir) ? 1 : Self.manualColumnCount
+        let ringCount: Int = PanoSettings.isRowScan
+            ? activeRow.photoCount
+            : ((activeRow == .zenith || activeRow == .nadir) ? 1 : Self.manualColumnCount)
         let pitchDelta = currentPitch - activeRow.targetPitch
 
         ZStack {
@@ -952,11 +972,12 @@ struct Panorama360CaptureView: View {
             for (index, step) in plan.enumerated() {
                 let row = step.row
                 let pitchDeg = Int((90.0 - row.targetPitch * 180.0 / .pi).rounded())
-                let yawDeg = (step.column * 30) % 360
+                let yawDeg = Int((step.yawOffset * 180.0 / .pi).truncatingRemainder(dividingBy: 360.0))
+                let yawDegWrapped = yawDeg < 0 ? yawDeg + 360 : yawDeg
 
                 await MainActor.run { rigStatus = "Cột \(step.column + 1)/\(Self.manualColumnCount) · \(row.displayName) (\(index + 1)/\(plan.count))" }
                 let tOk = await rig.moveT(degrees: pitchDeg)
-                let bOk = await rig.moveB(degrees: yawDeg)
+                let bOk = await rig.moveB(degrees: yawDegWrapped)
                 if !tOk || !bOk {
                     await MainActor.run { rigStatus = "Di chuyển thất bại/timeout"; autoCapturing = false }
                     return
