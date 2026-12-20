@@ -2,7 +2,7 @@
 cd /d "%~dp0"
 set CLI=C:\arduino-cli_1.5.0_Windows_64bit\arduino-cli.exe
 set PORT=COM3
-set FQBN=esp32:esp32:esp32
+set FQBN=esp32:esp32:esp32:UploadSpeed=115200
 
 echo ========================================
 echo    ESP32 PANORAMA - Nap code

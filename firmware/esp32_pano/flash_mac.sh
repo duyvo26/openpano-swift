@@ -3,7 +3,7 @@
 set -euo pipefail
 
 CLI="${ARDUINO_CLI:-$HOME/.local/bin/arduino-cli}"
-FQBN="${FQBN:-esp32:esp32:esp32}"
+FQBN="${FQBN:-esp32:esp32:esp32:UploadSpeed=115200}"
 
 if ! command -v "$CLI" >/dev/null 2>&1; then
   echo "arduino-cli not found at $CLI"
