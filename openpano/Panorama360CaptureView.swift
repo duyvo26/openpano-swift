@@ -137,11 +137,8 @@ struct Panorama360CaptureView: View {
     @State private var arSession: ARSession?
     @State private var currentFrame: ARFrame?
 
-    // ESP32 rig
-    @State private var rig = ESP32RigController.shared
-    @State private var useRig = false
-    @State private var autoRunner = AutoCaptureRunner()
-    @State private var rigMode = false
+    // Mode: 0 = manual capture, 1 = auto move (ESP32 rig)
+    @State private var captureMode: Int = 0
 
     private let captureFeedback = UIImpactFeedbackGenerator(style: .rigid)
     private let successFeedback = UINotificationFeedbackGenerator()
@@ -232,11 +229,13 @@ struct Panorama360CaptureView: View {
                 )
                 .ignoresSafeArea()
 
-                if rigMode {
-                    rigPanelOverlay
-                } else {
+                if captureMode == 0 {
                     captureOverlay
+                } else {
+                    AutoRigOverlay(targets: autoTargets, onCapture: { performCapture() })
                 }
+
+                captureTopBar
             }
         }
         .alert("Ghép ảnh thất bại", isPresented: $showError) {
@@ -246,6 +245,71 @@ struct Panorama360CaptureView: View {
         }
         .onAppear { location.start() }
         .onDisappear { location.stop() }
+        .onChange(of: captureMode) { _, _ in
+            if !isProcessing { resetCaptureState() }
+        }
+    }
+
+    private var captureTopBar: some View {
+        VStack {
+            HStack(spacing: 12) {
+                Button(action: { dismiss() }) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color.black.opacity(0.4))
+                        .clipShape(Circle())
+                }
+
+                Picker("Chế độ", selection: $captureMode) {
+                    Text("Chụp tay").tag(0)
+                    Text("Auto move").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 220)
+
+                Spacer()
+
+                if captureMode == 0 && totalPhotoCount >= 2 {
+                    Button(action: performEarlyFinish) {
+                        Text("Xong")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 10)
+                            .background(Color.white)
+                            .clipShape(Capsule())
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 60)
+            Spacer()
+        }
+    }
+
+    private var autoTargets: [AutoCaptureTarget] {
+        manualPlan.map { step -> AutoCaptureTarget in
+            let pitchDeg = Int((90.0 - step.row.targetPitch * 180.0 / .pi).rounded())
+            var yawDeg = Int((step.yawOffset * 180.0 / .pi).truncatingRemainder(dividingBy: 360.0))
+            if yawDeg < 0 { yawDeg += 360 }
+            return AutoCaptureTarget(
+                label: "Cột \(step.column + 1)/\(Self.manualColumnCount) · \(step.row.displayName)",
+                pitchDegrees: pitchDeg,
+                yawDegrees: yawDeg
+            )
+        }
+    }
+
+    private func resetCaptureState() {
+        photosByRow = [:]
+        manualStepIndex = 0
+        manualReferenceYaw = nil
+        referencePosition = nil
+        isInCaptureZone = false
+        captureProgress = 0
+        captureStartTime = nil
     }
 
     // MARK: - Captured Photo
@@ -438,155 +502,10 @@ struct Panorama360CaptureView: View {
 
     private var isPanning: Bool { totalPhotoCount > 0 }
 
-    @ViewBuilder
-    private var rigPanelOverlay: some View {
-        ZStack {
-        // Top bar: close + mode toggle
-        VStack {
-            HStack(spacing: 12) {
-                Button(action: { dismiss() }) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundColor(.white)
-                        .frame(width: 44, height: 44)
-                        .background(Color.black.opacity(0.4))
-                        .clipShape(Circle())
-                }
-                Button(action: { rigMode.toggle() }) {
-                    Text(rigMode ? "Rig" : "Thủ công")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color.black.opacity(0.4))
-                        .clipShape(Capsule())
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 60)
-            Spacer()
-        }
-
-        VStack(spacing: 20) {
-            Text(rig.isConnected ? "Rig đã kết nối" : "Chưa kết nối rig")
-                .font(.system(size: 18, weight: .bold))
-                .foregroundColor(.white)
-
-            if rig.isConnected {
-                if autoRunner.isRunning {
-                    Text(autoRunner.statusText.isEmpty ? "Đang auto capture..." : autoRunner.statusText)
-                        .font(.system(size: 14))
-                        .foregroundColor(.yellow)
-                    Button(action: { autoRunner.cancel(rig: rig) }) {
-                        Text("Dừng")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(.white)
-                            .padding(.horizontal, 22)
-                            .padding(.vertical, 10)
-                            .background(Capsule().fill(Color.red.opacity(0.8)))
-                    }
-                } else {
-                    Button(action: startAutoCapture) {
-                        Text("Bắt đầu auto capture")
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 32)
-                            .padding(.vertical, 16)
-                            .background(Capsule().fill(Color.white))
-                    }
-                    if !autoRunner.statusText.isEmpty {
-                        Text(autoRunner.statusText)
-                            .font(.system(size: 13))
-                            .foregroundColor(.yellow)
-                    }
-                }
-            } else {
-                Button(action: { Task { await rig.connect() } }) {
-                    Text("Kết nối rig")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 32)
-                        .padding(.vertical, 16)
-                        .background(Capsule().fill(Color.white))
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.opacity(0.3))
-        }
-    }
-
     private var captureOverlay: some View {
         GeometryReader { geometry in
             ZStack {
                 // Top bar — close + (optional) finish
-                VStack {
-                    HStack {
-                        Button(action: { dismiss() }) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundColor(.white)
-                                .frame(width: 44, height: 44)
-                                .background(Color.black.opacity(0.4))
-                                .clipShape(Circle())
-                        }
-
-                        // Mode toggle (manual / rig)
-                        Button(action: { rigMode.toggle() }) {
-                            Text(rigMode ? "Rig" : "Thủ công")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Color.black.opacity(0.4))
-                                .clipShape(Capsule())
-                        }
-
-                        // Rig connect toggle
-                        Button(action: {
-                            Task {
-                                if rig.isConnected { rig.disconnect() }
-                                else { await rig.connect() }
-                            }
-                        }) {
-                            Image(systemName: rig.isConnected ? "wifi" : "wifi.slash")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundColor(.white)
-                                .frame(width: 44, height: 44)
-                                .background(Color.black.opacity(0.4))
-                                .clipShape(Circle())
-                        }
-
-                        Spacer()
-
-                        if rig.isConnected && totalPhotoCount == 0 && !autoRunner.isRunning {
-                            Button(action: startAutoCapture) {
-                                Text("Auto")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundColor(.black)
-                                    .padding(.horizontal, 20)
-                                    .padding(.vertical, 10)
-                                    .background(Color.white)
-                                    .clipShape(Capsule())
-                            }
-                        }
-                        if totalPhotoCount >= 2 {
-                            Button(action: performEarlyFinish) {
-                                Text("Done")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundColor(.black)
-                                    .padding(.horizontal, 20)
-                                    .padding(.vertical, 10)
-                                    .background(Color.white)
-                                    .clipShape(Capsule())
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 60)
-                    Spacer()
-                }
 
                 if isPanning || deviceLandscape {
                     // === Landscape capture layout ===
@@ -628,36 +547,6 @@ struct Panorama360CaptureView: View {
                         .transition(.opacity)
                         .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
 
-                    if rig.isConnected && totalPhotoCount == 0 {
-                        VStack(spacing: 12) {
-                            Text(autoRunner.isRunning ? "Đang auto capture..." : "Rig đã kết nối")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundColor(.white)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 8)
-                                .background(Color.black.opacity(0.6))
-                                .clipShape(Capsule())
-                            if !autoRunner.isRunning {
-                                Button(action: startAutoCapture) {
-                                    Text("Bắt đầu auto capture")
-                                        .font(.system(size: 17, weight: .semibold))
-                                        .foregroundColor(.black)
-                                        .padding(.horizontal, 28)
-                                        .padding(.vertical, 14)
-                                        .background(Capsule().fill(Color.white))
-                                }
-                            }
-                            if !autoRunner.statusText.isEmpty {
-                                Text(autoRunner.statusText)
-                                    .font(.system(size: 12))
-                                    .foregroundColor(.yellow)
-                                    .padding(8)
-                                    .background(Color.black.opacity(0.6))
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                            }
-                        }
-                        .position(x: geometry.size.width / 2, y: geometry.size.height - 160)
-                    }
                 }
             }
             .animation(.easeInOut(duration: 0.4), value: isPanning)
@@ -1000,20 +889,6 @@ struct Panorama360CaptureView: View {
         performMultiRowStitching()
     }
 
-    private func startAutoCapture() {
-        guard rig.isConnected, !autoRunner.isRunning else { return }
-        let targets = manualPlan.map { step -> AutoCaptureTarget in
-            let pitchDeg = Int((90.0 - step.row.targetPitch * 180.0 / .pi).rounded())
-            var yawDeg = Int((step.yawOffset * 180.0 / .pi).truncatingRemainder(dividingBy: 360.0))
-            if yawDeg < 0 { yawDeg += 360 }
-            return AutoCaptureTarget(
-                label: "Cột \(step.column + 1)/\(Self.manualColumnCount) · \(step.row.displayName)",
-                pitchDegrees: pitchDeg,
-                yawDegrees: yawDeg
-            )
-        }
-        autoRunner.start(rig: rig, targets: targets, onCapture: { performCapture() })
-    }
 
     private func performMultiRowStitching() {
         let rowsToProject = CaptureRow.captureOrder.filter {
