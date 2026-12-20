@@ -285,7 +285,7 @@ struct Panorama360CaptureView: View {
     private func checkCaptureZone() {
         let pitchDelta = abs(currentPitch - activeRow.targetPitch)
         let pitchOK = pitchDelta < activeRow.pitchTolerance
-        let rollOK = PanoSettings.isPortrait ? true : abs(currentRoll) < rollTolerance
+        let rollOK = abs(currentRoll) < rollTolerance
 
         // First photo in this row: ready if pitch and roll OK
         if activePhotos.isEmpty {
@@ -341,30 +341,14 @@ struct Panorama360CaptureView: View {
         let fullImage = UIImage(cgImage: cgImageOriented)
         let image = fullImage.resizeToFit(maxLength: 800)
 
-        // 2. Raw CGImage for projection (rotate to portrait if needed)
-        let portrait = PanoSettings.isPortrait
-        let ciImageRaw = portrait
-            ? CIImage(cvPixelBuffer: pixelBuffer).oriented(.right)
-            : CIImage(cvPixelBuffer: pixelBuffer)
+        // 2. Raw CGImage (no orientation rotation) for projection
+        let ciImageRaw = CIImage(cvPixelBuffer: pixelBuffer)
         guard let rawCGImage = context.createCGImage(ciImageRaw, from: ciImageRaw.extent) else { return }
 
-        // 3. ARKit camera metadata (remap intrinsics for portrait)
+        // 3. ARKit camera metadata
         let cameraTransform = frame.camera.transform
-        var intrinsics = frame.camera.intrinsics
-        var imageResolution = frame.camera.imageResolution
-        if portrait {
-            let fx = intrinsics[0][0]
-            let fy = intrinsics[1][1]
-            let cx = intrinsics[2][0]
-            let cy = intrinsics[2][1]
-            let w = imageResolution.width
-            let h = imageResolution.height
-            intrinsics[0][0] = fy
-            intrinsics[1][1] = fx
-            intrinsics[2][0] = Float(h) - 1 - cy
-            intrinsics[2][1] = cx
-            imageResolution = CGSize(width: h, height: w)
-        }
+        let intrinsics = frame.camera.intrinsics
+        let imageResolution = frame.camera.imageResolution
 
         // Record reference position on first capture of the session
         if referencePosition == nil {
@@ -546,7 +530,7 @@ struct Panorama360CaptureView: View {
                         .padding(.vertical, 8)
                         .background(Color.black.opacity(0.4))
                         .clipShape(Capsule())
-                        .rotationEffect(.degrees(PanoSettings.isPortrait ? 0 : 90))
+                        .rotationEffect(.degrees(90))
                         .position(x: geometry.size.width - 36, y: geometry.size.height / 2)
 
                     // Yellow target capsule — moves with pitch toward center
@@ -559,29 +543,19 @@ struct Panorama360CaptureView: View {
                         Capsule()
                             .fill(Color.yellow.opacity(0.8))
                             .frame(width: 80, height: 18)
-                            .rotationEffect(.degrees(PanoSettings.isPortrait ? 0 : 90))
+                            .rotationEffect(.degrees(90))
                             .position(x: capsuleX, y: geometry.size.height / 2)
                     }
 
                     // Center: arc with capture zone inside + direction arrow + guidance text
                     captureArcCenter
-                        .rotationEffect(.degrees(PanoSettings.isPortrait ? 0 : 90))
+                        .rotationEffect(.degrees(90))
                         .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
                 } else {
                     // === Portrait layout (before first capture) ===
-                    if !PanoSettings.isPortrait {
-                        rotatePhonePrompt
-                            .transition(.opacity)
-                            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-                    } else {
-                        Text("Giữ máy dọc, nhấn Bắt đầu auto (rig)")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(.white)
-                            .padding()
-                            .background(Color.black.opacity(0.6))
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-                    }
+                    rotatePhonePrompt
+                        .transition(.opacity)
+                        .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
 
                     if rig.isConnected && totalPhotoCount == 0 {
                         VStack(spacing: 12) {
@@ -713,7 +687,7 @@ struct Panorama360CaptureView: View {
                             .trim(from: 0, to: captureProgress)
                             .stroke(Color.yellow, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                             .frame(width: 60, height: 60)
-                            .rotationEffect(.degrees(PanoSettings.isPortrait ? 0 : 90))
+                            .rotationEffect(.degrees(90))
                     }
 
                     // Center crosshair dot
@@ -929,7 +903,7 @@ struct Panorama360CaptureView: View {
                             style: StrokeStyle(lineWidth: 5, lineCap: .round)
                         )
                         .frame(width: 88, height: 88)
-                        .rotationEffect(.degrees(PanoSettings.isPortrait ? 0 : 90))
+                        .rotationEffect(.degrees(90))
                         .animation(.linear(duration: 0.1), value: projectionProgress)
 
                     // Percentage
