@@ -101,6 +101,7 @@ struct Panorama360CaptureView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let projector = EquirectangularProjector()
+    private static let ciContext = CIContext()
     @State private var location = LocationProvider()
 
     // Multi-row capture state (snake scan: vertical sweep per yaw column)
@@ -321,7 +322,6 @@ struct Panorama360CaptureView: View {
 
     struct CapturedPhoto: Identifiable {
         let id = UUID()
-        let image: UIImage              // 800px thumbnail for UI
         let rawCGImage: CGImage         // full-res raw (no orientation rotation)
         let cameraTransform: simd_float4x4  // ARFrame.camera.transform
         let intrinsics: simd_float3x3       // ARFrame.camera.intrinsics
@@ -451,16 +451,9 @@ struct Panorama360CaptureView: View {
 
         let pixelBuffer = frame.capturedImage
 
-        // 1. Oriented image for UI thumbnail (800px)
-        let ciImageOriented = CIImage(cvPixelBuffer: pixelBuffer).oriented(.right)
-        let context = CIContext()
-        guard let cgImageOriented = context.createCGImage(ciImageOriented, from: ciImageOriented.extent) else { return }
-        let fullImage = UIImage(cgImage: cgImageOriented)
-        let image = fullImage.resizeToFit(maxLength: 800)
-
-        // 2. Raw CGImage (no orientation rotation) for projection
+        // Raw CGImage (no orientation rotation) for projection
         let ciImageRaw = CIImage(cvPixelBuffer: pixelBuffer)
-        guard let rawCGImage = context.createCGImage(ciImageRaw, from: ciImageRaw.extent) else { return }
+        guard let rawCGImage = Self.ciContext.createCGImage(ciImageRaw, from: ciImageRaw.extent) else { return }
 
         // 3. ARKit camera metadata
         let cameraTransform = frame.camera.transform
@@ -479,7 +472,6 @@ struct Panorama360CaptureView: View {
         }
 
         let photo = CapturedPhoto(
-            image: image,
             rawCGImage: rawCGImage,
             cameraTransform: cameraTransform,
             intrinsics: intrinsics,

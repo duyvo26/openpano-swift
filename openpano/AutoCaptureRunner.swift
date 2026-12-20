@@ -44,9 +44,9 @@ final class AutoCaptureRunner {
 
     private var runTask: Task<Void, Never>?
 
-    private let moveSettleNs: UInt64 = 200_000_000
-    private let betweenShotsNs: UInt64 = 300_000_000
-    private let yawToleranceDeg: Float = 3.0
+    private let moveSettleNs: UInt64 = 80_000_000
+    private let betweenShotsNs: UInt64 = 100_000_000
+    private let yawToleranceDeg: Float = 3.5
     private let pitchToleranceRad: Float = 0.18
 
     private final class YawState {
@@ -156,9 +156,9 @@ final class AutoCaptureRunner {
         let ok = await commandWithRetry(rig: rig) { await rig.moveT(degrees: degrees) }
         guard ok else { return false }
 
-        for _ in 0..<15 {
+        for _ in 0..<10 {
             if abs(pose.pitch - targetPitch) <= pitchToleranceRad { return true }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            try? await Task.sleep(nanoseconds: 60_000_000)
         }
         return true
     }
@@ -170,7 +170,7 @@ final class AutoCaptureRunner {
         state: YawState,
         desiredYaw: Float
     ) async -> Bool {
-        for _ in 0..<4 {
+        for _ in 0..<6 {
             if Task.isCancelled { return false }
             let errorDeg = Self.angleDeltaDeg(desiredYaw, pose.yaw)
             if abs(errorDeg) <= yawToleranceDeg { _ = await rig.bStop(); return true }
@@ -178,17 +178,18 @@ final class AutoCaptureRunner {
             let neededSign: Int = errorDeg > 0 ? 1 : -1
             // Pick a firmware direction according to learned positiveDir (default guess: +1 increases yaw).
             let dir = neededSign * (state.positiveDir ?? 1)
-            let mag = abs(errorDeg) > 12 ? 12 : (abs(errorDeg) > 5 ? 8 : 5)
+            // Slower pulses make fine positioning predictable; overshoot is corrected in reverse.
+            let mag = abs(errorDeg) > 25 ? 8 : (abs(errorDeg) > 8 ? 5 : 4)
 
             guard await rig.bStart(direction: dir, magnitude: mag) else { return false }
 
             let startYaw = pose.yaw
             var lastYaw = startYaw
             var lastTime = Date()
-            let deadline = Date().addingTimeInterval(6.0)
+            let deadline = Date().addingTimeInterval(4.0)
 
             while Date() < deadline && !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 60_000_000)
+                try? await Task.sleep(nanoseconds: 40_000_000)
                 let now = Date()
                 let curYaw = pose.yaw
                 let dt = max(now.timeIntervalSince(lastTime), 0.001)
@@ -213,19 +214,20 @@ final class AutoCaptureRunner {
                     break
                 }
 
-                // Predictive stop: leave enough angle for ~120ms braking latency.
+                // Predictive stop: leave enough angle for ~200ms braking latency.
                 let movingTowardTarget = (speed * remaining) > 0
                 if movingTowardTarget && abs(speed) > 2 {
-                    let predicted = abs(speed) * 0.12
-                    if abs(remaining) <= predicted + yawToleranceDeg * 0.6 { break }
+                    let predicted = abs(speed) * 0.20
+                    if abs(remaining) <= predicted + yawToleranceDeg * 0.5 { break }
                 }
             }
 
             _ = await rig.bStop()
-            try? await Task.sleep(nanoseconds: 200_000_000)
+            try? await Task.sleep(nanoseconds: 120_000_000)
 
             let residual = Self.angleDeltaDeg(desiredYaw, pose.yaw)
             if abs(residual) <= yawToleranceDeg { return true }
+            // Overshoot or undershoot: next iteration starts the servo in the needed direction (reverse if overshot).
         }
 
         let finalError = abs(Self.angleDeltaDeg(desiredYaw, pose.yaw))
