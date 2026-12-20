@@ -65,6 +65,7 @@ final class AutoCaptureRunner {
         onCapture: @escaping @MainActor () -> Void
     ) {
         guard !isRunning, !targets.isEmpty else { return }
+        RigLog.write("AUTO start targets=\(targets.count) connected=\(rig.isConnected)")
         runTask?.cancel()
         isRunning = true
         phase = .moving(label: "Về home", index: 0, total: targets.count)
@@ -159,6 +160,7 @@ final class AutoCaptureRunner {
     }
 
     private func finish(_ newPhase: Phase) {
+        RigLog.write("AUTO finish phase=\(newPhase)")
         phase = newPhase
         isRunning = false
         runTask = nil

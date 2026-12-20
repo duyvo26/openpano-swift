@@ -6,6 +6,26 @@
 import Foundation
 import Network
 
+/// File logger for debugging the rig communication (Documents/rig_log.txt).
+enum RigLog {
+    static let url: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("rig_log.txt")
+
+    static func write(_ message: String) {
+        let line = "\(Date().timeIntervalSince1970): \(message)\n"
+        guard let data = line.data(using: .utf8) else { return }
+        if FileManager.default.fileExists(atPath: url.path) {
+            if let handle = try? FileHandle(forWritingTo: url) {
+                handle.seekToEndOfFile()
+                handle.write(data)
+                try? handle.close()
+            }
+        } else {
+            try? data.write(to: url)
+        }
+    }
+}
+
 @Observable
 @MainActor
 final class ESP32RigController {
@@ -45,6 +65,7 @@ final class ESP32RigController {
     }
 
     func connect() async {
+        RigLog.write("CONNECT start host=\(host)")
         connection?.cancel()
         connection = nil
         lineQueue.removeAll()
@@ -84,6 +105,7 @@ final class ESP32RigController {
     private func handleState(_ newState: NWConnection.State, conn: NWConnection) {
         switch newState {
         case .ready:
+            RigLog.write("CONN ready")
             state = .connected
             startReceiving(conn)
         case .failed(let err):
@@ -120,6 +142,7 @@ final class ESP32RigController {
             let line = String(receiveBuffer[..<nl]).trimmingCharacters(in: .whitespacesAndNewlines)
             receiveBuffer = String(receiveBuffer[receiveBuffer.index(after: nl)...])
             guard !line.isEmpty else { continue }
+            RigLog.write("RX \(line)")
             onReceive?(line)
             lineQueue.append(line)
             trySatisfyWaiter()
@@ -143,6 +166,7 @@ final class ESP32RigController {
 
     private func sendRaw(_ command: String) {
         guard let conn = connection else { return }
+        RigLog.write("TX \(command)")
         onSend?(command)
         let data = (command + "\n").data(using: .utf8)!
         conn.send(content: data, completion: .contentProcessed { [weak self] error in
@@ -171,6 +195,7 @@ final class ESP32RigController {
                 let current = self.waiter!
                 self.waiter = nil
                 self.lineQueue.removeAll()
+                RigLog.write("TIMEOUT waiting response")
                 current.cont.resume(returning: nil)
             }
         }
