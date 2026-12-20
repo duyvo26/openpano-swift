@@ -9,6 +9,7 @@ import SwiftUI
 
 struct AutoRigOverlay: View {
     let targets: [AutoCaptureTarget]
+    let pose: CapturePoseTracker
     let onCapture: @MainActor () -> Void
 
     @State private var rig = ESP32RigController.shared
@@ -109,6 +110,6 @@ struct AutoRigOverlay: View {
 
     private func startAutoCapture() {
         guard rig.isConnected, !runner.isRunning else { return }
-        runner.start(rig: rig, targets: targets, onCapture: onCapture)
+        runner.start(rig: rig, targets: targets, pose: pose, onCapture: onCapture)
     }
 }

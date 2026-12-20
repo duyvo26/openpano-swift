@@ -139,6 +139,7 @@ struct Panorama360CaptureView: View {
 
     // Mode: 0 = manual capture, 1 = auto move (ESP32 rig)
     @State private var captureMode: Int = 0
+    @State private var pose = CapturePoseTracker()
 
     private let captureFeedback = UIImpactFeedbackGenerator(style: .rigid)
     private let successFeedback = UINotificationFeedbackGenerator()
@@ -232,7 +233,7 @@ struct Panorama360CaptureView: View {
                 if captureMode == 0 {
                     captureOverlay
                 } else {
-                    AutoRigOverlay(targets: autoTargets, onCapture: { performCapture() })
+                    AutoRigOverlay(targets: autoTargets, pose: pose, onCapture: { performCapture() })
                 }
 
                 captureTopBar
@@ -292,12 +293,13 @@ struct Panorama360CaptureView: View {
     private var autoTargets: [AutoCaptureTarget] {
         manualPlan.map { step -> AutoCaptureTarget in
             let pitchDeg = Int((90.0 - step.row.targetPitch * 180.0 / .pi).rounded())
-            var yawDeg = Int((step.yawOffset * 180.0 / .pi).truncatingRemainder(dividingBy: 360.0))
-            if yawDeg < 0 { yawDeg += 360 }
+            let isPole = abs(step.row.targetPitch) >= Float.pi / 2 - 0.01
             return AutoCaptureTarget(
                 label: "Cột \(step.column + 1)/\(Self.manualColumnCount) · \(step.row.displayName)",
                 pitchDegrees: pitchDeg,
-                yawDegrees: yawDeg
+                targetPitch: step.row.targetPitch,
+                yawOffset: step.yawOffset,
+                isPole: isPole
             )
         }
     }
@@ -383,6 +385,8 @@ struct Panorama360CaptureView: View {
         self.currentYaw = yaw
         self.currentPitch = pitch
         self.currentRoll = roll
+        pose.yaw = yaw
+        pose.pitch = pitch
 
         // Track translation drift from starting position
         let position = simd_float3(

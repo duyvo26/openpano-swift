@@ -199,6 +199,13 @@ final class ESP32RigController {
         return resp == "MOVEDONE"
     }
 
+    /// Rotate servo B for a signed duration (ms): positive = CW, negative = CCW.
+    func moveBForDuration(milliseconds: Int) async -> Bool {
+        let clamped = max(-30000, min(30000, milliseconds))
+        let resp = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "MOVE_B_DUR|\(clamped)", timeout: 15)
+        return resp == "MOVEDONE"
+    }
+
     func getStatus() async -> (Int, Int)? {
         guard let resp = await sendAndWait(match: { $0.hasPrefix("STATUS|") }, command: "GET_STATUS", timeout: 5) else { return nil }
         let parts = resp.split(separator: "|")
