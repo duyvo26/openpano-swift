@@ -103,14 +103,10 @@ struct Panorama360CaptureView: View {
     private let projector = EquirectangularProjector()
     @State private var location = LocationProvider()
 
-    // Multi-row capture state
-    @State private var photosByRow: [CaptureRow: [CapturedPhoto]] = [
-        .middle: [], .top: [], .bottom: []
-    ]
-    @State private var referenceYawByRow: [CaptureRow: Float] = [:]
-    @State private var lastCaptureYaw: Float?
-    @State private var activeRow: CaptureRow = .middle
-    @State private var completedRows: Set<CaptureRow> = []
+    // Multi-row capture state (snake scan: vertical sweep per yaw column)
+    @State private var photosByRow: [CaptureRow: [CapturedPhoto]] = [:]
+    @State private var manualStepIndex: Int = 0
+    @State private var manualReferenceYaw: Float?
 
     // Orientation state
     @State private var currentYaw: Float = 0
@@ -155,7 +151,45 @@ struct Panorama360CaptureView: View {
     private let rollTolerance: Float = 0.26     // ~15° max roll deviation
     private let captureDelay: Double = 0.5      // Hold time before capture
 
-    // Computed helpers for active row
+    // MARK: - Manual snake scan plan
+
+    struct ManualStep: Equatable {
+        let row: CaptureRow
+        let column: Int
+    }
+
+    private static let manualColumnCount = 12 // 30° per column
+
+    /// Snake scan: for each yaw column, sweep vertically through the rows.
+    /// Even columns sweep bottom→top, odd columns top→bottom.
+    private var manualPlan: [ManualStep] {
+        var plan: [ManualStep] = []
+        for col in 0..<Self.manualColumnCount {
+            if col % 2 == 0 {
+                var rows: [CaptureRow] = [.lower, .bottom, .middle, .top, .upper]
+                if col == 0 {
+                    rows.insert(.nadir, at: 0)
+                    rows.append(.zenith)
+                }
+                for r in rows { plan.append(ManualStep(row: r, column: col)) }
+            } else {
+                for r in [CaptureRow.upper, .top, .middle, .bottom, .lower] {
+                    plan.append(ManualStep(row: r, column: col))
+                }
+            }
+        }
+        return plan
+    }
+
+    private var currentStep: ManualStep? {
+        let plan = manualPlan
+        return manualStepIndex < plan.count ? plan[manualStepIndex] : nil
+    }
+
+    private var activeRow: CaptureRow { currentStep?.row ?? .middle }
+    private var activeColumn: Int { currentStep?.column ?? 0 }
+
+    // Computed helpers
     private var activePhotos: [CapturedPhoto] {
         photosByRow[activeRow] ?? []
     }
@@ -215,7 +249,7 @@ struct Panorama360CaptureView: View {
     // MARK: - Computed Properties
 
     private var referenceYaw: Float? {
-        referenceYawByRow[activeRow]
+        manualReferenceYaw
     }
 
     private var rotationFromStart: Float {
@@ -227,14 +261,12 @@ struct Panorama360CaptureView: View {
     }
 
     private var progress: Double {
-        Double(activePhotos.count) / Double(activeRow.photoCount)
+        Double(manualStepIndex) / Double(max(manualPlan.count, 1))
     }
 
     private var nextCaptureAngle: Float? {
-        guard activePhotos.count < activeRow.photoCount else { return nil }
-        guard let refYaw = referenceYaw else { return nil }
-
-        let targetRotation = Float(activePhotos.count) * activeRow.yawInterval
+        guard let refYaw = manualReferenceYaw else { return nil }
+        let targetRotation = Float(activeColumn) * (Float.pi / 6) // 30° per column
         var targetYaw = refYaw + targetRotation
         while targetYaw >= .pi { targetYaw -= .pi * 2 }
         while targetYaw < -.pi { targetYaw += .pi * 2 }
@@ -287,18 +319,13 @@ struct Panorama360CaptureView: View {
         let pitchOK = pitchDelta < activeRow.pitchTolerance
         let rollOK = abs(currentRoll) < rollTolerance
 
-        // First photo in this row: ready if pitch and roll OK
-        if activePhotos.isEmpty {
+        // First photo of the session: only pitch + roll matter (yaw is the reference)
+        if manualReferenceYaw == nil {
             updateCaptureState(inZone: pitchOK && rollOK)
             return
         }
 
-        // Subsequent photos: also check yaw
-        guard let _ = nextCaptureAngle else {
-            updateCaptureState(inZone: false)
-            return
-        }
-
+        // Subsequent photos: also check yaw column
         let angleOK = abs(distanceToNextCapture) < captureThreshold
         updateCaptureState(inZone: angleOK && pitchOK && rollOK)
     }
@@ -356,12 +383,10 @@ struct Panorama360CaptureView: View {
             referencePosition = simd_float3(t.columns.3.x, t.columns.3.y, t.columns.3.z)
         }
 
-        // Set reference yaw on first capture of this row
-        if activePhotos.isEmpty {
-            referenceYawByRow[activeRow] = currentYaw
+        // Set reference yaw on first capture of the session
+        if manualReferenceYaw == nil {
+            manualReferenceYaw = currentYaw
         }
-
-        lastCaptureYaw = currentYaw
 
         let photo = CapturedPhoto(
             image: image,
@@ -372,7 +397,7 @@ struct Panorama360CaptureView: View {
             yaw: currentYaw,
             pitch: currentPitch,
             row: activeRow,
-            captureOrder: activePhotos.count
+            captureOrder: totalPhotoCount
         )
         photosByRow[activeRow, default: []].append(photo)
 
@@ -383,26 +408,9 @@ struct Panorama360CaptureView: View {
 
         successFeedback.notificationOccurred(.success)
 
-        // Check row completion
-        if (photosByRow[activeRow]?.count ?? 0) >= activeRow.photoCount {
-            completeCurrentRow()
-        }
-    }
-
-    private func completeCurrentRow() {
-        completedRows.insert(activeRow)
-
-        if completedRows.count == CaptureRow.allCases.count {
-            // All rows complete
-            performMultiRowStitching()
-        } else if let next = activeRow.nextRow {
-            // Auto-advance to next row — pitch aiming UI will show in captureArcCenter
-            activeRow = next
-            lastCaptureYaw = nil
-            isInCaptureZone = false
-            captureProgress = 0
-            captureStartTime = nil
-        } else {
+        // Advance to the next step in the snake plan
+        manualStepIndex += 1
+        if manualStepIndex >= manualPlan.count {
             performMultiRowStitching()
         }
     }
@@ -523,7 +531,7 @@ struct Panorama360CaptureView: View {
                     // === Landscape capture layout ===
 
                     // Row counter — center top (in landscape: right edge center = top center)
-                    Text("Row \(activeRow.rowIndex)/\(CaptureRow.allCases.count)")
+                    Text("Cột \(activeColumn + 1)/\(Self.manualColumnCount) · \(activeRow.displayName)")
                         .font(.system(size: 16, weight: .bold, design: .rounded))
                         .foregroundColor(.white)
                         .padding(.horizontal, 16)
@@ -607,6 +615,7 @@ struct Panorama360CaptureView: View {
     private var captureArcCenter: some View {
         let ringRadius: CGFloat = 90
         let rowPhotos = photosByRow[activeRow] ?? []
+        let ringCount: Int = (activeRow == .zenith || activeRow == .nadir) ? 1 : Self.manualColumnCount
         let pitchDelta = currentPitch - activeRow.targetPitch
 
         ZStack {
@@ -639,7 +648,7 @@ struct Panorama360CaptureView: View {
                         Circle()
                             .trim(
                                 from: 0,
-                                to: Double(rowPhotos.count - 1) / Double(activeRow.photoCount)
+                                to: Double(rowPhotos.count - 1) / Double(ringCount)
                             )
                             .stroke(Color.white, lineWidth: 4)
                             .frame(width: ringRadius * 2, height: ringRadius * 2)
@@ -647,8 +656,8 @@ struct Panorama360CaptureView: View {
                     }
 
                     // Capture position dots on ring
-                    ForEach(0..<activeRow.photoCount, id: \.self) { index in
-                        let angle = Double(index) / Double(activeRow.photoCount) * 360 - 90
+                    ForEach(0..<ringCount, id: \.self) { index in
+                        let angle = Double(index) / Double(ringCount) * 360 - 90
                         let isCaptured = index < rowPhotos.count
 
                         Circle()
@@ -707,11 +716,12 @@ struct Panorama360CaptureView: View {
             Group {
                 if isPitchAimingMode {
                     if activeRow == .middle {
-                        Text("Level the phone")
+                        Text("Cầm máy ngang")
                             .font(.system(size: 16, weight: .medium))
                             .foregroundColor(.white.opacity(0.8))
                     } else {
-                        Text(activeRow == .top ? "Tilt phone up ~45\u{00B0}" : "Tilt phone down ~45\u{00B0}")
+                        let deg = Int((abs(activeRow.targetPitch) * 180.0 / .pi).rounded())
+                        Text("Nghiêng máy \(activeRow.targetPitch > 0 ? "lên" : "xuống") ~\(deg)°")
                             .font(.system(size: 16, weight: .medium))
                             .foregroundColor(.white.opacity(0.8))
                     }
@@ -788,7 +798,7 @@ struct Panorama360CaptureView: View {
                 .foregroundColor(.yellow)
             }
             // Priority 3: Yaw — animated chevrons
-            else if abs(distance) > captureThreshold {
+            else if manualReferenceYaw != nil, abs(distance) > captureThreshold {
                 turnIndicator(goRight: distance > 0)
             }
         }
@@ -859,24 +869,18 @@ struct Panorama360CaptureView: View {
     @ViewBuilder
     private var bottomGuidance: some View {
         VStack(spacing: 8) {
-            if activePhotos.isEmpty {
-                Text("Hold steady to start \(activeRow.displayName.lowercased()) row")
+            if manualReferenceYaw == nil {
+                Text("Giữ yên để bắt đầu")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundColor(.white)
-            } else if activePhotos.count < activeRow.photoCount {
-                if isInCaptureZone {
-                    Text("Hold steady...")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(.yellow)
-                } else {
-                    Text("Turn slowly to the right")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(.white.opacity(0.8))
-                }
-            } else {
-                Text("Row complete!")
+            } else if isInCaptureZone {
+                Text("Giữ yên...")
                     .font(.system(size: 16, weight: .medium))
                     .foregroundColor(.yellow)
+            } else {
+                Text("Làm theo mũi tên")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(.white.opacity(0.8))
             }
         }
     }
@@ -928,10 +932,6 @@ struct Panorama360CaptureView: View {
     // MARK: - Actions
 
     private func performEarlyFinish() {
-        // Project whatever rows have 1+ photos
-        if (photosByRow[activeRow]?.count ?? 0) >= 1 {
-            completedRows.insert(activeRow)
-        }
         performMultiRowStitching()
     }
 
@@ -948,30 +948,23 @@ struct Panorama360CaptureView: View {
             await MainActor.run { rigStatus = "Đang capture..." }
             try? await Task.sleep(nanoseconds: 200_000_000)
 
-            for row in CaptureRow.captureOrder {
+            let plan = manualPlan
+            for (index, step) in plan.enumerated() {
+                let row = step.row
                 let pitchDeg = Int((90.0 - row.targetPitch * 180.0 / .pi).rounded())
-                for i in 0..<row.photoCount {
-                    var yawDeg: Int
-                    if row.photoCount == 1 {
-                        yawDeg = 0
-                    } else {
-                        let rot = Float(i) * row.yawInterval
-                        yawDeg = Int((rot * 180.0 / .pi).truncatingRemainder(dividingBy: 360.0))
-                        if yawDeg < 0 { yawDeg += 360 }
-                    }
+                let yawDeg = (step.column * 30) % 360
 
-                    await MainActor.run { rigStatus = "Hàng \(row.displayName) - ảnh \(i+1)/\(row.photoCount)" }
-                    let tOk = await rig.moveT(degrees: pitchDeg)
-                    let bOk = await rig.moveB(degrees: yawDeg)
-                    if !tOk || !bOk {
-                        await MainActor.run { rigStatus = "Di chuyển thất bại/timeout"; autoCapturing = false }
-                        return
-                    }
-                    try? await Task.sleep(nanoseconds: 150_000_000)
-
-                    await MainActor.run { performCapture() }
-                    try? await Task.sleep(nanoseconds: 300_000_000)
+                await MainActor.run { rigStatus = "Cột \(step.column + 1)/\(Self.manualColumnCount) · \(row.displayName) (\(index + 1)/\(plan.count))" }
+                let tOk = await rig.moveT(degrees: pitchDeg)
+                let bOk = await rig.moveB(degrees: yawDeg)
+                if !tOk || !bOk {
+                    await MainActor.run { rigStatus = "Di chuyển thất bại/timeout"; autoCapturing = false }
+                    return
                 }
+                try? await Task.sleep(nanoseconds: 150_000_000)
+
+                await MainActor.run { performCapture() }
+                try? await Task.sleep(nanoseconds: 300_000_000)
             }
 
             await MainActor.run { autoCapturing = false; rigStatus = "Hoàn tất" }
