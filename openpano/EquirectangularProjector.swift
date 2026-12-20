@@ -41,14 +41,10 @@ struct OrientedCapture: @unchecked Sendable {
 ///   5. Blend with angular/edge/proximity weights
 actor EquirectangularProjector {
 
-    /// Approximate scene distance (meters) used to compensate translation parallax.
-    private static let estimatedSceneDepth: Float = 5.0
     /// Blend sharpness between overlapping captures.
-    private static let angularExponent: Float = 96
+    private static let angularExponent: Float = 128
     /// Outer fraction of the image used for edge feathering.
     private static let featherZone: Float = 0.2
-    /// Proximity sigma (meters): captures farther than this from the reference get less weight.
-    private static let proximitySigma: Float = 0.35
 
     nonisolated func project(
         captures: [OrientedCapture],
@@ -85,7 +81,6 @@ actor EquirectangularProjector {
         var refExposure: Double = 0
         var refAmbient: Float = 0
         var ambientCount: Float = 0
-        var refPosition = simd_float3(repeating: 0)
         for decoded in decodedCaptures {
             refR += decoded.meanR
             refG += decoded.meanG
@@ -95,14 +90,12 @@ actor EquirectangularProjector {
                 refAmbient += amb
                 ambientCount += 1
             }
-            refPosition += decoded.cameraPosition
         }
         refR = max(refR / n, 1)
         refG = max(refG / n, 1)
         refB = max(refB / n, 1)
         refExposure /= Double(max(n, 1))
         if ambientCount > 0 { refAmbient /= ambientCount }
-        refPosition /= n
 
         // Pre-compute per-capture data with photometric gain & proximity weight
         let captureData = decodedCaptures.map { decoded -> PrecomputedCapture in
@@ -125,14 +118,12 @@ actor EquirectangularProjector {
                 from: decoded,
                 gainR: gainR,
                 gainG: gainG,
-                gainB: gainB,
-                referencePosition: refPosition
+                gainB: gainB
             )
         }
 
         let wF = Float(W)
         let hF = Float(H)
-        let depth = Self.estimatedSceneDepth
         let angularExponent = Self.angularExponent
         let featherZone = Self.featherZone
 
@@ -162,9 +153,6 @@ actor EquirectangularProjector {
                     cosPhi * cosTheta
                 )
 
-                // Estimated 3D point along this ray at scene depth D
-                let pointToScene = dWorld * depth
-
                 var rSum: Float = 0
                 var gSum: Float = 0
                 var bSum: Float = 0
@@ -172,13 +160,8 @@ actor EquirectangularProjector {
                 var maxEdge: Float = 0
 
                 for cap in captureData {
-                    // Direction from this capture's position to the estimated scene point
-                    let rel = pointToScene - cap.positionOffset
-                    let relLen = simd_length(rel)
-                    let dirWorld = relLen > 1e-5 ? rel / relLen : dWorld
-
-                    // Transform world direction to camera space
-                    let dCam = cap.rotationTranspose * dirWorld
+                    // Transform world direction to camera space (rotation only; ARKit translation is unreliable)
+                    let dCam = cap.rotationTranspose * dWorld
 
                     // Camera looks along -Z; skip if point is behind camera
                     guard dCam.z < -1e-6 else { continue }
@@ -214,7 +197,7 @@ actor EquirectangularProjector {
                     let edgeDist = min(edgeX, edgeY)
                     let edgeWeight = min(edgeDist / featherZone, 1.0)
 
-                    let weight = angularWeight * edgeWeight * cap.proximityWeight
+                    let weight = angularWeight * edgeWeight
 
                     guard weight > 0 else { continue }
 
@@ -524,7 +507,6 @@ private struct PrecomputedCapture: @unchecked Sendable {
     let decoded: DecodedCapture
     let rotationTranspose: simd_float3x3
     let opticalAxis: simd_float3  // camera forward direction in world space
-    let positionOffset: simd_float3 // camera position relative to reference center
     let fx: Float
     let fy: Float
     let cx: Float
@@ -534,14 +516,12 @@ private struct PrecomputedCapture: @unchecked Sendable {
     let gainR: Float
     let gainG: Float
     let gainB: Float
-    let proximityWeight: Float
 
     init(
         from decoded: DecodedCapture,
         gainR: Float,
         gainG: Float,
-        gainB: Float,
-        referencePosition: simd_float3
+        gainB: Float
     ) {
         self.decoded = decoded
         self.gainR = gainR
@@ -555,14 +535,6 @@ private struct PrecomputedCapture: @unchecked Sendable {
             simd_float3(t.columns.2.x, t.columns.2.y, t.columns.2.z)
         )
         self.rotationTranspose = rotation.transpose
-
-        // Offset of this capture's camera from the reference center (translation)
-        self.positionOffset = decoded.cameraPosition - referencePosition
-
-        // Proximity weight: captures far from the reference position suffer more parallax
-        let dist = simd_length(positionOffset)
-        let sigma = Self.proximitySigma
-        self.proximityWeight = max(0.15, expf(-(dist * dist) / (sigma * sigma)))
 
         // Camera forward = -Z in camera space -> in world space = -R.column(2)
         let col2 = simd_float3(t.columns.2.x, t.columns.2.y, t.columns.2.z)
@@ -582,7 +554,6 @@ private struct PrecomputedCapture: @unchecked Sendable {
         self.heightF = Float(decoded.height)
     }
 
-    private static let proximitySigma: Float = 0.35
 }
 
 // MARK: - Helpers
