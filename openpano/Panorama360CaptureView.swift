@@ -326,6 +326,8 @@ struct Panorama360CaptureView: View {
         let cameraTransform: simd_float4x4  // ARFrame.camera.transform
         let intrinsics: simd_float3x3       // ARFrame.camera.intrinsics
         let imageResolution: CGSize         // ARFrame.camera.imageResolution
+        let exposureDuration: Double
+        let ambientIntensity: Float?
         let yaw: Float
         let pitch: Float
         let row: CaptureRow
@@ -459,6 +461,8 @@ struct Panorama360CaptureView: View {
         let cameraTransform = frame.camera.transform
         let intrinsics = frame.camera.intrinsics
         let imageResolution = frame.camera.imageResolution
+        let exposureDuration = frame.camera.exposureDuration
+        let ambientIntensity = frame.lightEstimate.map { Float($0.ambientIntensity) }
 
         // Record reference position on first capture of the session
         if referencePosition == nil {
@@ -476,6 +480,8 @@ struct Panorama360CaptureView: View {
             cameraTransform: cameraTransform,
             intrinsics: intrinsics,
             imageResolution: imageResolution,
+            exposureDuration: exposureDuration,
+            ambientIntensity: ambientIntensity,
             yaw: currentYaw,
             pitch: currentPitch,
             row: activeRow,
@@ -892,7 +898,9 @@ struct Panorama360CaptureView: View {
                     cgImage: photo.rawCGImage,
                     cameraTransform: photo.cameraTransform,
                     intrinsics: photo.intrinsics,
-                    imageResolution: photo.imageResolution
+                    imageResolution: photo.imageResolution,
+                    exposureDuration: photo.exposureDuration,
+                    ambientIntensity: photo.ambientIntensity
                 ))
             }
         }
