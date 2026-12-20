@@ -7,14 +7,14 @@ import Foundation
 import Network
 
 @Observable
+@MainActor
 final class ESP32RigController {
-    enum State { case disconnected, connecting, connected, error(String) }
+    enum State: Equatable { case disconnected, connecting, connected, error(String) }
     private(set) var state: State = .disconnected
 
     /// Single shared connection — ESP32 server handles only one client at a time.
     static let shared = ESP32RigController()
 
-    private var connection: NWConnection?
     static let hostKey = "pano.rigHost"
     private var host: String {
         let v = UserDefaults.standard.string(forKey: Self.hostKey)
@@ -22,11 +22,19 @@ final class ESP32RigController {
     }
     private let port: UInt16 = 80
 
+    private var connection: NWConnection?
     private var receiveBuffer = ""
     private var lineQueue: [String] = []
-    private var waiter: ((String) -> Bool, CheckedContinuation<String?, Never>)?
 
-    /// Debug hooks (used by RigTestView).
+    private struct Waiter {
+        let id: UInt64
+        let match: (String) -> Bool
+        let cont: CheckedContinuation<String?, Never>
+    }
+    private var waiter: Waiter?
+    private var waiterCounter: UInt64 = 0
+
+    /// Debug hooks (used by UI test pages).
     var onReceive: ((String) -> Void)?
     var onSendError: ((String) -> Void)?
 
@@ -39,58 +47,70 @@ final class ESP32RigController {
         connection?.cancel()
         connection = nil
         lineQueue.removeAll()
+        receiveBuffer = ""
+        failPendingWaiter()
         state = .connecting
+
         let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
         connection = conn
 
         conn.stateUpdateHandler = { [weak self] newState in
-            guard let self else { return }
-            switch newState {
-            case .ready:
-                DispatchQueue.main.async { self.state = .connected }
-                self.startReceiving(conn)
-            case .failed(let err):
-                DispatchQueue.main.async { self.state = .error(err.localizedDescription) }
-            case .cancelled:
-                DispatchQueue.main.async { self.state = .disconnected }
-            default: break
-            }
+            Task { @MainActor in self?.handleState(newState, conn: conn) }
         }
         conn.start(queue: .global())
 
         for _ in 0..<50 {
-            if case .connected = state { return }
+            if case .connected = state { break }
             if case .error = state { return }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
+
         if isConnected {
-            _ = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "SET_B_SPEED|5000", timeout: 3)
+            // Fire-and-forget: don't wait for its MOVEDONE (it would linger in the queue).
+            sendRaw("SET_B_SPEED|5000")
         }
     }
 
     func disconnect() {
         connection?.cancel()
         connection = nil
-        state = .disconnected
         lineQueue.removeAll()
-        if let w = waiter {
-            waiter = nil
-            w.1.resume(returning: nil)
+        receiveBuffer = ""
+        failPendingWaiter()
+        state = .disconnected
+    }
+
+    private func handleState(_ newState: NWConnection.State, conn: NWConnection) {
+        switch newState {
+        case .ready:
+            state = .connected
+            startReceiving(conn)
+        case .failed(let err):
+            state = .error(err.localizedDescription)
+            failPendingWaiter()
+        case .cancelled:
+            state = .disconnected
+            failPendingWaiter()
+        default:
+            break
         }
     }
 
     private func startReceiving(_ conn: NWConnection) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, isComplete, error in
-            guard let self else { return }
-            if let data, let text = String(data: data, encoding: .utf8) {
-                self.receiveBuffer += text
-                self.flushLines()
+            Task { @MainActor in
+                guard let self else { return }
+                if let data, let text = String(data: data, encoding: .utf8) {
+                    self.receiveBuffer += text
+                    self.flushLines()
+                }
+                if isComplete || error != nil {
+                    self.state = .disconnected
+                    self.failPendingWaiter()
+                    return
+                }
+                self.startReceiving(conn)
             }
-            if isComplete || error != nil {
-                self.state = .disconnected
-                return
-            }
-            self.startReceiving(conn)
         }
     }
 
@@ -106,33 +126,50 @@ final class ESP32RigController {
     }
 
     private func trySatisfyWaiter() {
-        guard let (pred, cont) = waiter else { return }
-        if let idx = lineQueue.firstIndex(where: pred) {
+        guard let current = waiter else { return }
+        if let idx = lineQueue.firstIndex(where: current.match) {
             let line = lineQueue.remove(at: idx)
             waiter = nil
-            cont.resume(returning: line)
+            current.cont.resume(returning: line)
         }
     }
 
-    func sendAndWait(match: @escaping (String) -> Bool, command: String, timeout: TimeInterval = 30) async -> String? {
-        guard let conn = connection, isConnected else { return nil }
+    private func failPendingWaiter() {
+        guard let current = waiter else { return }
+        waiter = nil
+        current.cont.resume(returning: nil)
+    }
+
+    private func sendRaw(_ command: String) {
+        guard let conn = connection else { return }
         let data = (command + "\n").data(using: .utf8)!
         conn.send(content: data, completion: .contentProcessed { [weak self] error in
-            if let error {
-                DispatchQueue.main.async { self?.onSendError?("\(error)") }
-            }
+            guard let error else { return }
+            Task { @MainActor in self?.onSendError?("\(error)") }
         })
+    }
 
+    /// Send a command and wait for a response line matching `match`.
+    /// Only one command may be in flight; any previous waiter is resolved with nil.
+    func sendAndWait(match: @escaping (String) -> Bool, command: String, timeout: TimeInterval = 15) async -> String? {
+        guard connection != nil, isConnected else { return nil }
+
+        failPendingWaiter()
+        lineQueue.removeAll() // drop stale/unsolicited lines before sending
+        sendRaw(command)
+
+        waiterCounter &+= 1
+        let id = waiterCounter
         return await withCheckedContinuation { cont in
-            self.waiter = (match, cont)
-            // check already queued
-            self.trySatisfyWaiter()
-            Task {
+            waiter = Waiter(id: id, match: match, cont: cont)
+            trySatisfyWaiter()
+            Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                if self.waiter != nil {
-                    self.waiter = nil
-                    cont.resume(returning: nil)
-                }
+                guard let self, self.waiter?.id == id else { return }
+                let current = self.waiter!
+                self.waiter = nil
+                self.lineQueue.removeAll()
+                current.cont.resume(returning: nil)
             }
         }
     }
@@ -140,21 +177,23 @@ final class ESP32RigController {
     // MARK: - High-level
 
     func home() async -> Bool {
-        let resp = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "HOME")
+        let resp = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "HOME", timeout: 10)
         return resp == "MOVEDONE"
     }
 
-    func stop() async { _ = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "STOP", timeout: 5) }
+    func stop() async {
+        _ = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "STOP", timeout: 5)
+    }
 
     func moveT(degrees: Int) async -> Bool {
         let clamped = max(0, min(180, degrees))
-        let resp = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "MOVE_T|\(clamped)")
+        let resp = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "MOVE_T|\(clamped)", timeout: 8)
         return resp == "MOVEDONE"
     }
 
     func moveB(degrees: Int) async -> Bool {
         let clamped = max(0, min(360, degrees))
-        let resp = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "MOVE_B|\(clamped)")
+        let resp = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "MOVE_B|\(clamped)", timeout: 15)
         return resp == "MOVEDONE"
     }
 
