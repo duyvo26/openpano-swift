@@ -234,7 +234,7 @@ struct Panorama360CaptureView: View {
                     captureOverlay
                 } else {
                     AutoRigOverlay(targets: autoTargets, pose: pose, onCapture: { performCapture() })
-                        .rotationEffect(.degrees(90))
+                        .rotationEffect(.degrees(-90))
 
                     GeometryReader { geometry in
                         scanVisuals(geometry)
@@ -242,13 +242,13 @@ struct Panorama360CaptureView: View {
                 }
 
                 captureTopBar
-                    .rotationEffect(.degrees(90))
+                    .rotationEffect(.degrees(-90))
 
                 sensorHUD
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(.leading, 16)
                     .padding(.bottom, 20)
-                    .rotationEffect(.degrees(90))
+                    .rotationEffect(.degrees(-90))
             }
         }
         .alert("Ghép ảnh thất bại", isPresented: $showError) {
@@ -548,7 +548,7 @@ struct Panorama360CaptureView: View {
             .padding(.vertical, 8)
             .background(Color.black.opacity(0.4))
             .clipShape(Capsule())
-            .rotationEffect(.degrees(90))
+            .rotationEffect(.degrees(-90))
             .position(x: geometry.size.width - 36, y: geometry.size.height / 2)
 
         // Yellow target capsule — moves with pitch toward center
@@ -561,13 +561,13 @@ struct Panorama360CaptureView: View {
             Capsule()
                 .fill(Color.yellow.opacity(0.8))
                 .frame(width: 80, height: 18)
-                .rotationEffect(.degrees(90))
+                .rotationEffect(.degrees(-90))
                 .position(x: capsuleX, y: geometry.size.height / 2)
         }
 
         // Center: arc with capture zone inside + direction arrow + guidance text
         captureArcCenter
-            .rotationEffect(.degrees(90))
+            .rotationEffect(.degrees(-90))
             .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
     }
 
