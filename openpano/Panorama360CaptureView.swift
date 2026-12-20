@@ -235,6 +235,12 @@ struct Panorama360CaptureView: View {
                 } else {
                     AutoRigOverlay(targets: autoTargets, pose: pose, onCapture: { performCapture() })
                         .rotationEffect(.degrees(deviceLandscape ? 90 : 0))
+
+                    if deviceLandscape {
+                        GeometryReader { geometry in
+                            scanVisuals(geometry)
+                        }
+                    }
                 }
 
                 captureTopBar
@@ -532,51 +538,50 @@ struct Panorama360CaptureView: View {
 
     private var isPanning: Bool { totalPhotoCount > 0 }
 
+    @ViewBuilder
+    private func scanVisuals(_ geometry: GeometryProxy) -> some View {
+        // Row counter — center top (in landscape: right edge center = top center)
+        Text(PanoSettings.isRowScan
+             ? "Hàng \(activeRow.rowIndex)/\(CaptureRow.allCases.count) · \(activeRow.displayName)"
+             : "Cột \(activeColumn + 1)/\(Self.manualColumnCount) · \(activeRow.displayName)")
+            .font(.system(size: 16, weight: .bold, design: .rounded))
+            .foregroundColor(.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Color.black.opacity(0.4))
+            .clipShape(Capsule())
+            .rotationEffect(.degrees(90))
+            .position(x: geometry.size.width - 36, y: geometry.size.height / 2)
+
+        // Yellow target capsule — moves with pitch toward center
+        if isPitchAimingMode {
+            let pitchDelta = currentPitch - activeRow.targetPitch
+            let t = CGFloat(min(abs(pitchDelta) / (Float.pi / 4), 1.0))
+            let edgeX = pitchDelta < 0 ? geometry.size.width - 60 : CGFloat(60)
+            let centerX = geometry.size.width / 2
+            let capsuleX = centerX + (edgeX - centerX) * t
+            Capsule()
+                .fill(Color.yellow.opacity(0.8))
+                .frame(width: 80, height: 18)
+                .rotationEffect(.degrees(90))
+                .position(x: capsuleX, y: geometry.size.height / 2)
+        }
+
+        // Center: arc with capture zone inside + direction arrow + guidance text
+        captureArcCenter
+            .rotationEffect(.degrees(90))
+            .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+    }
+
     private var captureOverlay: some View {
         GeometryReader { geometry in
             ZStack {
-                // Top bar — close + (optional) finish
-
                 if isPanning || deviceLandscape {
-                    // === Landscape capture layout ===
-
-                    // Row counter — center top (in landscape: right edge center = top center)
-                    Text(PanoSettings.isRowScan
-                         ? "Hàng \(activeRow.rowIndex)/\(CaptureRow.allCases.count) · \(activeRow.displayName)"
-                         : "Cột \(activeColumn + 1)/\(Self.manualColumnCount) · \(activeRow.displayName)")
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(Color.black.opacity(0.4))
-                        .clipShape(Capsule())
-                        .rotationEffect(.degrees(90))
-                        .position(x: geometry.size.width - 36, y: geometry.size.height / 2)
-
-                    // Yellow target capsule — moves with pitch toward center
-                    if isPitchAimingMode {
-                        let pitchDelta = currentPitch - activeRow.targetPitch
-                        let t = CGFloat(min(abs(pitchDelta) / (Float.pi / 4), 1.0))
-                        let edgeX = pitchDelta < 0 ? geometry.size.width - 60 : CGFloat(60)
-                        let centerX = geometry.size.width / 2
-                        let capsuleX = centerX + (edgeX - centerX) * t
-                        Capsule()
-                            .fill(Color.yellow.opacity(0.8))
-                            .frame(width: 80, height: 18)
-                            .rotationEffect(.degrees(90))
-                            .position(x: capsuleX, y: geometry.size.height / 2)
-                    }
-
-                    // Center: arc with capture zone inside + direction arrow + guidance text
-                    captureArcCenter
-                        .rotationEffect(.degrees(90))
-                        .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                    scanVisuals(geometry)
                 } else {
-                    // === Portrait layout (before first capture) ===
                     rotatePhonePrompt
                         .transition(.opacity)
                         .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-
                 }
             }
             .animation(.easeInOut(duration: 0.4), value: isPanning)

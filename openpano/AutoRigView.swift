@@ -82,6 +82,7 @@ struct AutoRigOverlay: View {
                 }
             }
             .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
         .onAppear {
             rig.onSend = { cmd in
