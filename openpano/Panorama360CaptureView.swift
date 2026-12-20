@@ -107,6 +107,7 @@ struct Panorama360CaptureView: View {
     @State private var photosByRow: [CaptureRow: [CapturedPhoto]] = [:]
     @State private var manualStepIndex: Int = 0
     @State private var manualReferenceYaw: Float?
+    @State private var deviceLandscape = false
 
     // Orientation state
     @State private var currentYaw: Float = 0
@@ -170,8 +171,8 @@ struct Panorama360CaptureView: View {
             if col % 2 == 0 {
                 var rows: [CaptureRow] = [.lower, .bottom, .middle, .top, .upper]
                 if col == 0 {
-                    rows.insert(.nadir, at: 0)
-                    rows.append(.zenith)
+                    // Start at level so the user can capture immediately after rotating to landscape
+                    rows = [.middle, .top, .upper, .zenith, .bottom, .lower, .nadir]
                 }
                 for r in rows { plan.append(ManualStep(row: r, column: col, yawOffset: yawOffset)) }
             } else {
@@ -300,6 +301,9 @@ struct Panorama360CaptureView: View {
     // MARK: - Orientation Tracking
 
     private func updateOrientation(frame: ARFrame) {
+        let landscape = UIDevice.current.orientation.isLandscape
+        if landscape != deviceLandscape { deviceLandscape = landscape }
+
         let transform = frame.camera.transform
         let forward = -simd_float3(transform.columns.2.x, transform.columns.2.y, transform.columns.2.z)
 
@@ -572,7 +576,7 @@ struct Panorama360CaptureView: View {
                     Spacer()
                 }
 
-                if isPanning {
+                if isPanning || deviceLandscape {
                     // === Landscape capture layout ===
 
                     // Row counter — center top (in landscape: right edge center = top center)
