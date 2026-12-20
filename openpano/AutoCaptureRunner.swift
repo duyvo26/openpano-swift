@@ -2,9 +2,10 @@
 //  AutoCaptureRunner.swift
 //  openpano
 //
-//  Automated capture on the ESP32 rig.
-//  Sends only the basic commands (HOME / MOVE_T / MOVE_B) and verifies the
-//  resulting orientation with the phone's ARKit pose (pitch/yaw).
+//  Automated capture on the ESP32 OpenPano Rig v2.
+//  - Servo T (180°): absolute angles verified with ARKit pitch.
+//  - Servo B (360° continuous): started/stopped via B_START/B_STOP while
+//    ARKit yaw is polled in a closed loop until the target yaw is reached.
 //
 
 import Foundation
@@ -22,7 +23,7 @@ struct AutoCaptureTarget: Equatable {
     let label: String
     let pitchDegrees: Int   // servo T command: 0...180 (90 = level)
     let targetPitch: Float  // expected ARKit pitch in radians
-    let yawDegrees: Int     // absolute firmware B target (0...360, forward only)
+    let yawOffset: Float    // desired yaw offset from start, in radians
     let isPole: Bool        // zenith/nadir: yaw is irrelevant
 }
 
@@ -43,9 +44,15 @@ final class AutoCaptureRunner {
 
     private var runTask: Task<Void, Never>?
 
-    private let moveSettleNs: UInt64 = 250_000_000
+    private let moveSettleNs: UInt64 = 200_000_000
     private let betweenShotsNs: UInt64 = 300_000_000
-    private let pitchTolerance: Float = 0.20    // ~11°
+    private let yawToleranceDeg: Float = 3.0
+    private let pitchToleranceRad: Float = 0.18
+
+    private final class YawState {
+        /// Firmware B_START direction that increases ARKit yaw (+1 or -1).
+        var positiveDir: Int?
+    }
 
     var statusText: String {
         switch phase {
@@ -68,55 +75,39 @@ final class AutoCaptureRunner {
         RigLog.write("AUTO start targets=\(targets.count) connected=\(rig.isConnected)")
         runTask?.cancel()
         isRunning = true
-        phase = .moving(label: "Về home", index: 0, total: targets.count)
+        phase = .moving(label: "Về home T", index: 0, total: targets.count)
 
         runTask = Task { [weak self] in
             guard let self else { return }
             guard rig.isConnected else { return self.finish(.failed("Chưa kết nối rig")) }
 
-            guard await self.commandWithRetry(rig: rig, { await rig.home() }) else {
-                return self.finish(.failed("HOME thất bại"))
+            guard await self.commandWithRetry(rig: rig, { await rig.homeT() }) else {
+                return self.finish(.failed("HOME_T thất bại"))
             }
-            var lastYawTarget = 0
+            let referenceYaw = pose.yaw
+            let yawState = YawState()
 
             for (index, target) in targets.enumerated() {
-                guard !Task.isCancelled else {
-                    await rig.stop()
-                    return self.finish(.cancelled)
-                }
+                guard !Task.isCancelled else { return await self.cancelRun(rig: rig) }
 
                 self.phase = .moving(label: target.label, index: index, total: targets.count)
 
-                var tBrokeAfterHome = false
-                if !target.isPole && target.yawDegrees < lastYawTarget {
-                    // Row-scan mode wraps yaw back to 0: HOME resets firmware B counter and levels T.
-                    guard await self.commandWithRetry(rig: rig, { await rig.home() }) else {
-                        return self.finish(.failed("HOME thất bại khi sang hàng mới"))
-                    }
-                    lastYawTarget = 0
-                    tBrokeAfterHome = true
-                }
-
                 // Tilt: absolute command, verified against ARKit pitch.
                 guard await self.moveTWithRetry(rig: rig, pose: pose, targetPitch: target.targetPitch) else {
+                    _ = await rig.bStop()
                     return self.finish(.failed("MOVE_T thất bại: \(target.pitchDegrees)°"))
                 }
 
-                // Yaw: firmware absolute target (0...330), verified with ARKit yaw.
-                if !target.isPole && target.yawDegrees > lastYawTarget {
-                    guard await self.commandWithRetry(rig: rig, { await rig.moveB(degrees: target.yawDegrees) }) else {
-                        return self.finish(.failed("MOVE_B thất bại: \(target.yawDegrees)°"))
+                // Yaw: closed loop with ARKit yaw feedback (skip at poles).
+                if !target.isPole && abs(target.yawOffset) > 0.01 {
+                    let desiredYaw = Self.wrapAngle(referenceYaw + target.yawOffset)
+                    guard await self.rotateToYaw(rig: rig, pose: pose, state: yawState, desiredYaw: desiredYaw) else {
+                        _ = await rig.bStop()
+                        return self.finish(.failed("Không quay tới góc mong muốn"))
                     }
-                    lastYawTarget = target.yawDegrees
-                    try? await Task.sleep(nanoseconds: 300_000_000)
                 }
 
-                _ = tBrokeAfterHome
-
-                guard !Task.isCancelled else {
-                    await rig.stop()
-                    return self.finish(.cancelled)
-                }
+                guard !Task.isCancelled else { return await self.cancelRun(rig: rig) }
 
                 try? await Task.sleep(nanoseconds: self.moveSettleNs)
 
@@ -132,6 +123,11 @@ final class AutoCaptureRunner {
 
     // MARK: - Helpers
 
+    private func cancelRun(rig: ESP32RigController) async {
+        _ = await rig.bStop()
+        finish(.cancelled)
+    }
+
     private func commandWithRetry(rig: ESP32RigController, _ command: () async -> Bool) async -> Bool {
         if await command() { return true }
         if Task.isCancelled { return false }
@@ -146,17 +142,100 @@ final class AutoCaptureRunner {
         let ok = await commandWithRetry(rig: rig) { await rig.moveT(degrees: degrees) }
         guard ok else { return false }
 
-        // Sensor check: wait briefly for ARKit pitch to settle near target.
         for _ in 0..<15 {
-            if abs(pose.pitch - targetPitch) <= pitchTolerance { return true }
+            if abs(pose.pitch - targetPitch) <= pitchToleranceRad { return true }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         return true
     }
 
+    /// Closed-loop rotation using B_START / B_STOP and ARKit yaw feedback.
+    private func rotateToYaw(
+        rig: ESP32RigController,
+        pose: CapturePoseTracker,
+        state: YawState,
+        desiredYaw: Float
+    ) async -> Bool {
+        for _ in 0..<4 {
+            if Task.isCancelled { return false }
+            let errorDeg = Self.wrapAngleDeg(desiredYaw - pose.yaw)
+            if abs(errorDeg) <= yawToleranceDeg { _ = await rig.bStop(); return true }
+
+            let neededSign: Int = errorDeg > 0 ? 1 : -1
+            // Pick a firmware direction according to learned positiveDir (default guess: +1 increases yaw).
+            let dir = neededSign * (state.positiveDir ?? 1)
+            let mag = abs(errorDeg) > 12 ? 10 : (abs(errorDeg) > 5 ? 6 : 4)
+
+            guard await rig.bStart(direction: dir, magnitude: mag) else { return false }
+
+            let startYaw = pose.yaw
+            var lastYaw = startYaw
+            var lastTime = Date()
+            let deadline = Date().addingTimeInterval(6.0)
+
+            while Date() < deadline && !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 60_000_000)
+                let now = Date()
+                let curYaw = pose.yaw
+                let dt = max(now.timeIntervalSince(lastTime), 0.001)
+                let dyaw = Self.wrapAngleDeg(curYaw - lastYaw)
+                let speed = dyaw / Float(dt) // deg/s
+                lastYaw = curYaw
+                lastTime = now
+
+                let movedSinceStart = Self.wrapAngleDeg(curYaw - startYaw)
+
+                // Learn which firmware direction increases yaw on the first movement.
+                if state.positiveDir == nil && abs(movedSinceStart) > 1.5 {
+                    let movedPositive = movedSinceStart > 0
+                    state.positiveDir = movedPositive ? dir : -dir
+                }
+
+                let remaining = Self.wrapAngleDeg(desiredYaw - curYaw)
+                if abs(remaining) <= yawToleranceDeg { break }
+
+                // If we started moving the wrong way, stop and let the next iteration flip direction.
+                if let pd = state.positiveDir, dir != neededSign * pd, abs(movedSinceStart) > 1.5 {
+                    break
+                }
+
+                // Predictive stop: leave enough angle for ~120ms braking latency.
+                let movingTowardTarget = (speed * remaining) > 0
+                if movingTowardTarget && abs(speed) > 2 {
+                    let predicted = abs(speed) * 0.12
+                    if abs(remaining) <= predicted + yawToleranceDeg * 0.6 { break }
+                }
+            }
+
+            _ = await rig.bStop()
+            try? await Task.sleep(nanoseconds: 200_000_000)
+
+            let residual = Self.wrapAngleDeg(desiredYaw - pose.yaw)
+            if abs(residual) <= yawToleranceDeg { return true }
+        }
+
+        let finalError = abs(Self.wrapAngleDeg(desiredYaw - pose.yaw))
+        RigLog.write("AUTO yaw final error=\(finalError) deg")
+        return finalError <= yawToleranceDeg * 2.5
+    }
+
+    private static func wrapAngle(_ angle: Float) -> Float {
+        var a = angle
+        while a > .pi { a -= 2 * .pi }
+        while a < -.pi { a += 2 * .pi }
+        return a
+    }
+
+    private static func wrapAngleDeg(_ degrees: Float) -> Float {
+        var d = degrees
+        while d > 180 { d -= 360 }
+        while d < -180 { d += 360 }
+        return d
+    }
+
     func cancel(rig: ESP32RigController) {
         runTask?.cancel()
-        Task { await rig.stop() }
+        Task { _ = await rig.bStop() }
     }
 
     private func finish(_ newPhase: Phase) {

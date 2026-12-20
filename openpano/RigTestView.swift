@@ -2,15 +2,17 @@
 //  RigTestView.swift
 //  openpano
 //
+//  Manual test page for the ESP32 OpenPano Rig v2.
+//
 
 import SwiftUI
 
 struct RigTestView: View {
     @State private var rig = ESP32RigController.shared
     @State private var log: [String] = []
-    @State private var targetB: Double = 0
     @State private var targetT: Double = 90
-    @State private var rawCommand: String = "GET_STATUS"
+    @State private var bMag: Double = 10
+    @State private var rawCommand: String = "STATUS"
     @AppStorage(ESP32RigController.hostKey) private var host: String = "192.168.4.1"
 
     var body: some View {
@@ -38,37 +40,18 @@ struct RigTestView: View {
 
             Section("Lệnh nhanh") {
                 HStack {
-                    Button("HOME") { send("HOME") }
-                    Button("STOP") { send("STOP") }
-                    Button("STATUS") {
-                        Task {
-                            if let s = await rig.getStatus() {
-                                append("STATUS \(s.0) \(s.1)")
-                            } else {
-                                append("STATUS -> nil")
-                            }
-                        }
-                    }
+                    Button("PING") { send("PING") }
+                    Button("STATUS") { send("STATUS") }
+                    Button("HOME_T") { send("HOME_T", timeout: 6) }
                 }
             }
 
-            Section("Lệnh thô") {
+            Section("Lệnh thô (tự thêm #seq)") {
                 HStack {
                     TextField("Command", text: $rawCommand)
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                     Button("Gửi") { send(rawCommand) }
-                }
-            }
-
-            Section("Servo B (0-360)") {
-                Slider(value: $targetB, in: 0...360, step: 1)
-                Text("\(Int(targetB))°")
-                Button("MOVE_B") {
-                    Task {
-                        let ok = await rig.moveB(degrees: Int(targetB))
-                        append("MOVE_B \(Int(targetB)) -> \(ok)")
-                    }
                 }
             }
 
@@ -79,6 +62,31 @@ struct RigTestView: View {
                     Task {
                         let ok = await rig.moveT(degrees: Int(targetT))
                         append("MOVE_T \(Int(targetT)) -> \(ok)")
+                    }
+                }
+            }
+
+            Section("Servo B (360 continuous)") {
+                Slider(value: $bMag, in: 3...20, step: 1)
+                Text("Magnitude: \(Int(bMag))")
+                HStack {
+                    Button("B_START +1") {
+                        Task {
+                            let ok = await rig.bStart(direction: 1, magnitude: Int(bMag))
+                            append("B_START +1 \(Int(bMag)) -> \(ok)")
+                        }
+                    }
+                    Button("B_START -1") {
+                        Task {
+                            let ok = await rig.bStart(direction: -1, magnitude: Int(bMag))
+                            append("B_START -1 \(Int(bMag)) -> \(ok)")
+                        }
+                    }
+                    Button("B_STOP") {
+                        Task {
+                            let ok = await rig.bStop()
+                            append("B_STOP -> \(ok)")
+                        }
                     }
                 }
             }
@@ -98,24 +106,20 @@ struct RigTestView: View {
         }
         .navigationTitle("Test Rig")
         .onAppear {
+            rig.onSend = { cmd in
+                DispatchQueue.main.async { append(">>> \(cmd)") }
+            }
             rig.onReceive = { line in
                 DispatchQueue.main.async { append("<<< \(line)") }
             }
             rig.onSendError = { err in
-                DispatchQueue.main.async { append("SEND ERR: \(err)") }
+                DispatchQueue.main.async { append("ERR: \(err)") }
             }
             if !rig.isConnected {
                 Task {
                     append("connecting to \(host)...")
                     await rig.connect()
                     append("state: \(rig.state), connected=\(rig.isConnected)")
-                    if rig.isConnected {
-                        if let s = await rig.getStatus() {
-                            append("GET_STATUS -> B=\(s.0) T=\(s.1)")
-                        } else {
-                            append("GET_STATUS -> nil (ESP32 không phản hồi)")
-                        }
-                    }
                 }
             }
         }
@@ -130,12 +134,11 @@ struct RigTestView: View {
         }
     }
 
-    private func send(_ cmd: String) {
+    private func send(_ cmd: String, timeout: TimeInterval = 5) {
         guard !cmd.isEmpty else { return }
-        append("TX: \(cmd)")
         Task {
-            let resp = await rig.sendAndWait(match: { _ in true }, command: cmd, timeout: 10)
-            append("RX: \(resp ?? "nil")")
+            let payload = await rig.request(cmd, timeout: timeout)
+            append("\(cmd) -> \(payload ?? "nil")")
         }
     }
 

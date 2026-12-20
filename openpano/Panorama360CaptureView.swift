@@ -294,12 +294,11 @@ struct Panorama360CaptureView: View {
         manualPlan.map { step -> AutoCaptureTarget in
             let pitchDeg = Int((90.0 - step.row.targetPitch * 180.0 / .pi).rounded())
             let isPole = abs(step.row.targetPitch) >= Float.pi / 2 - 0.01
-            let yawDeg = Int((step.yawOffset * 180.0 / .pi).rounded())
             return AutoCaptureTarget(
                 label: "Cột \(step.column + 1)/\(Self.manualColumnCount) · \(step.row.displayName)",
                 pitchDegrees: pitchDeg,
                 targetPitch: step.row.targetPitch,
-                yawDegrees: yawDeg,
+                yawOffset: step.yawOffset,
                 isPole: isPole
             )
         }
