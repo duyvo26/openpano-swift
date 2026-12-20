@@ -1,10 +1,10 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
-// ── WiFi AP ───────────────────────────────────────────────────────────────
-#define WIFI_SSID "ESP32_PANO"
-#define WIFI_PASSWORD "12345678"
-#define WIFI_TCP_PORT 80
+// ── BLE ───────────────────────────────────────────────────────────────────
+#define BLE_DEVICE_NAME "ESP32_PANO"
+#define BLE_SERVICE_UUID "2f5a8c10-7c1e-4a2b-9d3f-5b6c7d8e9f01"
+#define BLE_CHAR_UUID    "2f5a8c10-7c1e-4a2b-9d3f-5b6c7d8e9f02"
 
 // ── Pins ──────────────────────────────────────────────────────────────────
 const int servoPinT = 13;    // 180° positional servo (tilt)

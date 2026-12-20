@@ -16,7 +16,7 @@
 - Persistence: `Documents/Panoramas/*.jpg` + `metadata.json` (lat/lon). JPEG with EXIF/GPS via `jpegDataWithMetadata`.
 - Settings: `@AppStorage` keys in `PanoSettings` (`pano.outputResolution`, `pano.jpegQuality`, `pano.scanMode`).
 - Capture modes: `Chụp tay` (manual aiming) and `Auto move` (`AutoRigView.swift` → `AutoCaptureRunner.swift`).
-- Rig control: `ESP32RigController.swift` (TCP protocol v2, seq-id) + firmware in `firmware/esp32_pano/`; spec in `docs/RIG_PROTOCOL.md`.
+- Rig control: `ESP32RigController.swift` (BLE GATT protocol v2, seq-id, service name `ESP32_PANO`) + firmware in `firmware/esp32_pano/`; spec in `docs/RIG_PROTOCOL.md`.
   - Servo T (180°) positional verified via ARKit pitch; Servo B (360°) via `B_START`/`B_STOP` closed-loop with ARKit yaw.
 
 ## Conventions

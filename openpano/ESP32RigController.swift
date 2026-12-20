@@ -2,12 +2,12 @@
 //  ESP32RigController.swift
 //  openpano
 //
-//  TCP client for the ESP32 OpenPano Rig v2 (WiFi AP, port 80).
+//  BLE GATT client for the ESP32 OpenPano Rig v2.
 //  Protocol: #<seq> <CMD> [args]  <->  #<seq> OK [data] / #<seq> ERR <reason>
 //
 
 import Foundation
-import Network
+import CoreBluetooth
 
 /// File logger for debugging rig communication (Documents/rig_log.txt).
 enum RigLog {
@@ -31,21 +31,20 @@ enum RigLog {
 
 @Observable
 @MainActor
-final class ESP32RigController {
+final class ESP32RigController: NSObject {
     enum State: Equatable { case disconnected, connecting, connected, error(String) }
     private(set) var state: State = .disconnected
 
     static let shared = ESP32RigController()
-    static let hostKey = "pano.rigHost"
+    static let deviceName = "ESP32_PANO"
+    static let serviceUUID = CBUUID(string: "2f5a8c10-7c1e-4a2b-9d3f-5b6c7d8e9f01")
+    static let charUUID = CBUUID(string: "2f5a8c10-7c1e-4a2b-9d3f-5b6c7d8e9f02")
 
-    private var host: String {
-        let v = UserDefaults.standard.string(forKey: Self.hostKey)
-        return (v?.isEmpty == false) ? v! : "192.168.4.1"
-    }
-    private let port: UInt16 = 80
+    private var central: CBCentralManager?
+    private var peripheral: CBPeripheral?
+    private var controlChar: CBCharacteristic?
+    private var scanning = false
 
-    private var connection: NWConnection?
-    private var receiveBuffer = ""
     private var eventQueue: [String] = []
     private struct Waiter {
         let id: UInt64
@@ -66,91 +65,92 @@ final class ESP32RigController {
         return false
     }
 
-    // MARK: - Connection
+    override init() {
+        super.init()
+    }
+
+    // MARK: - Connect / disconnect
 
     func connect() async {
-        RigLog.write("CONNECT start host=\(host)")
-        connection?.cancel()
-        connection = nil
-        receiveBuffer = ""
+        RigLog.write("BLE connect start")
         eventQueue.removeAll()
         failPendingWaiter()
         state = .connecting
 
-        let conn = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
-        connection = conn
-
-        conn.stateUpdateHandler = { [weak self] newState in
-            Task { @MainActor in self?.handleState(newState, conn: conn) }
+        if central == nil {
+            central = CBCentralManager(delegate: self, queue: .main, options: nil)
+        } else if central?.state == .poweredOn {
+            startScan()
         }
-        conn.start(queue: .global())
 
-        for _ in 0..<50 {
+        for _ in 0..<100 {
             if case .connected = state { return }
             if case .error = state { return }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
+        central?.stopScan()
+        scanning = false
+        if !isConnected {
+            RigLog.write("BLE connect timeout")
+            state = .error("Không tìm thấy \(Self.deviceName)")
+        }
     }
 
     func disconnect() {
-        RigLog.write("DISCONNECT")
-        connection?.cancel()
-        connection = nil
+        RigLog.write("BLE disconnect")
+        central?.stopScan()
+        scanning = false
+        if let p = peripheral {
+            central?.cancelPeripheralConnection(p)
+        }
+        peripheral = nil
+        controlChar = nil
         eventQueue.removeAll()
-        receiveBuffer = ""
         failPendingWaiter()
         state = .disconnected
     }
 
-    private func handleState(_ newState: NWConnection.State, conn: NWConnection) {
+    private func startScan() {
+        guard let c = central, !scanning, !isConnected else { return }
+        scanning = true
+        RigLog.write("BLE scan")
+        c.scanForPeripherals(withServices: [Self.serviceUUID], options: nil)
+    }
+
+    private func handleCentralState(_ newState: CBManagerState) {
         switch newState {
-        case .ready:
-            RigLog.write("CONN ready")
-            state = .connected
-            startReceiving(conn)
-        case .failed(let err):
-            RigLog.write("CONN failed: \(err.localizedDescription)")
-            state = .error(err.localizedDescription)
-            failPendingWaiter()
-        case .cancelled:
-            RigLog.write("CONN cancelled")
-            state = .disconnected
-            failPendingWaiter()
+        case .poweredOn:
+            if case .connecting = state { startScan() }
+        case .poweredOff:
+            state = .error("Bluetooth đang tắt")
+        case .unauthorized:
+            state = .error("Chưa cấp quyền Bluetooth")
+        case .unsupported:
+            state = .error("Không hỗ trợ Bluetooth")
         default:
             break
         }
     }
 
-    private func startReceiving(_ conn: NWConnection) {
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, isComplete, error in
-            Task { @MainActor in
-                guard let self else { return }
-                if let data, let text = String(data: data, encoding: .utf8) {
-                    self.receiveBuffer += text
-                    self.flushLines()
-                }
-                if isComplete || error != nil {
-                    RigLog.write("RECV closed")
-                    self.state = .disconnected
-                    self.failPendingWaiter()
-                    return
-                }
-                self.startReceiving(conn)
-            }
-        }
+    private func handleDiscover(_ p: CBPeripheral) {
+        guard !isConnected else { return }
+        central?.stopScan()
+        scanning = false
+        peripheral = p
+        p.delegate = self
+        RigLog.write("BLE connecting to \(p.name ?? "device")")
+        central?.connect(p, options: nil)
     }
 
-    private func flushLines() {
-        while let nl = receiveBuffer.firstIndex(of: "\n") {
-            let line = String(receiveBuffer[..<nl]).trimmingCharacters(in: .whitespacesAndNewlines)
-            receiveBuffer = String(receiveBuffer[receiveBuffer.index(after: nl)...])
-            guard !line.isEmpty else { continue }
-            RigLog.write("RX \(line)")
-            onReceive?(line)
-            eventQueue.append(line)
-            trySatisfyWaiter()
-        }
+    private func handleIncoming(_ line: String) {
+        guard !line.isEmpty else { return }
+        RigLog.write("RX \(line)")
+        onReceive?(line)
+        eventQueue.append(line)
+        trySatisfyWaiter()
     }
+
+    // MARK: - Request / response
 
     private func trySatisfyWaiter() {
         guard let current = waiter else { return }
@@ -167,23 +167,8 @@ final class ESP32RigController {
         current.cont.resume(returning: nil)
     }
 
-    private func sendRaw(_ line: String) {
-        guard let conn = connection else { return }
-        RigLog.write("TX \(line)")
-        onSend?(line)
-        let data = (line + "\n").data(using: .utf8)!
-        conn.send(content: data, completion: .contentProcessed { [weak self] error in
-            guard let error else { return }
-            Task { @MainActor in self?.onSendError?("\(error)") }
-        })
-    }
-
-    // MARK: - Request/response
-
-    /// Sends `#<seq> <command>` and waits for the matching `#<seq> OK ...`.
-    /// Returns the OK payload (possibly empty), or nil on timeout/ERR/disconnected.
     func request(_ command: String, timeout: TimeInterval = 5) async -> String? {
-        guard connection != nil, isConnected else { return nil }
+        guard isConnected, let p = peripheral, let ch = controlChar else { return nil }
 
         failPendingWaiter()
         eventQueue.removeAll()
@@ -191,8 +176,11 @@ final class ESP32RigController {
         seqCounter += 1
         let seq = String(seqCounter)
         let prefix = "#\(seq) "
-
-        sendRaw("#\(seq) \(command)")
+        let frame = "#\(seq) \(command)"
+        RigLog.write("TX \(frame)")
+        onSend?(frame)
+        guard let data = frame.data(using: .utf8) else { return nil }
+        p.writeValue(data, for: ch, type: .withResponse)
 
         waiterId &+= 1
         let id = waiterId
@@ -226,7 +214,6 @@ final class ESP32RigController {
 
     func status() async -> (t: Int, b: Bool)? {
         guard let payload = await request("STATUS", timeout: 3) else { return nil }
-        // Expected: "T=90 B=0"
         guard let tRange = payload.range(of: "T="), let bRange = payload.range(of: "B=") else { return nil }
         let tStr = payload[tRange.upperBound...].prefix { $0 != " " }
         let bStr = payload[bRange.upperBound...].prefix { $0 != " " }
@@ -255,5 +242,111 @@ final class ESP32RigController {
 
     func beep() async -> Bool {
         await request("BEEP", timeout: 3) != nil
+    }
+}
+
+// MARK: - CoreBluetooth delegates
+
+extension ESP32RigController: @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
+    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        let newState = central.state
+        Task { @MainActor in self.handleCentralState(newState) }
+    }
+
+    nonisolated func centralManager(
+        _ central: CBCentralManager,
+        didDiscover peripheral: CBPeripheral,
+        advertisementData: [String: Any],
+        rssi RSSI: NSNumber
+    ) {
+        Task { @MainActor in self.handleDiscover(peripheral) }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        Task { @MainActor in
+            self.peripheral = peripheral
+            peripheral.delegate = self
+            peripheral.discoverServices([Self.serviceUUID])
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        let msg = error?.localizedDescription ?? "connect failed"
+        Task { @MainActor in
+            RigLog.write("BLE connect failed: \(msg)")
+            self.state = .error(msg)
+            self.startScan()
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        Task { @MainActor in
+            RigLog.write("BLE disconnected")
+            self.peripheral = nil
+            self.controlChar = nil
+            self.failPendingWaiter()
+            self.state = .disconnected
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        Task { @MainActor in
+            if let error {
+                self.state = .error(error.localizedDescription)
+                return
+            }
+            guard let service = peripheral.services?.first(where: { $0.uuid == Self.serviceUUID }) else {
+                self.state = .error("Không tìm thấy service")
+                return
+            }
+            peripheral.discoverCharacteristics([Self.charUUID], for: service)
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        Task { @MainActor in
+            if let error {
+                self.state = .error(error.localizedDescription)
+                return
+            }
+            guard let ch = service.characteristics?.first(where: { $0.uuid == Self.charUUID }) else {
+                self.state = .error("Không tìm thấy characteristic")
+                return
+            }
+            self.controlChar = ch
+            peripheral.setNotifyValue(true, for: ch)
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        Task { @MainActor in
+            if let error {
+                self.state = .error(error.localizedDescription)
+                return
+            }
+            if characteristic.isNotifying {
+                RigLog.write("BLE ready")
+                self.state = .connected
+            }
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        let data = characteristic.value
+        Task { @MainActor in
+            if let error {
+                RigLog.write("BLE recv error: \(error.localizedDescription)")
+                return
+            }
+            guard let data, let text = String(data: data, encoding: .utf8) else { return }
+            self.handleIncoming(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        if let error {
+            let msg = error.localizedDescription
+            Task { @MainActor in self.onSendError?(msg) }
+        }
     }
 }

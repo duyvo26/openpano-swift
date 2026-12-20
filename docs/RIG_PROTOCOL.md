@@ -1,17 +1,22 @@
-# ESP32 Rig Protocol (v2)
+# ESP32 Rig Protocol (v2 — BLE)
 
-Transport: TCP, ESP32 Wi-Fi AP `ESP32_PANO` / `12345678`, host `192.168.4.1`, port `80`.
+Transport: **BLE GATT**. ESP32 advertises as `ESP32_PANO`.
 
-Line-based, using request id to pair every reply:
+- Service UUID: `2f5a8c10-7c1e-4a2b-9d3f-5b6c7d8e9f01`
+- Characteristic UUID: `2f5a8c10-7c1e-4a2b-9d3f-5b6c7d8e9f02`
+  - Properties: Write + Notify (no pairing, open access).
+  - App writes command frames; ESP32 notifies response frames.
+
+Frames (no newline needed; request id pairs each reply):
 
 ```
-App  -> ESP32:  #<seq> <CMD> [args]\n
-ESP32 -> App:   #<seq> OK [data]\n
-                #<seq> ERR <reason>\n
+App  -> ESP32:  #<seq> <CMD> [args]
+ESP32 -> App:   #<seq> OK [data]
+                #<seq> ERR <reason>
 ```
 
-Only one request should be in flight at a time. A new TCP connection replaces the
-previous client; the firmware also stops servo B when the client disconnects.
+Only one request should be in flight at a time. On disconnect the firmware stops
+servo B and restarts advertising.
 
 ## Commands
 
@@ -29,6 +34,6 @@ previous client; the firmware also stops servo B when the client disconnects.
 ## Notes
 - Servo T angle is known by firmware (positional servo).
 - Servo B has no angle feedback; the app uses ARKit yaw and sends
-  `B_START`/`B_STOP` pulses in a closed loop.
-- Safety: firmware auto-stops B after `SERVO_B_MAX_RUN_MS` (30s) and on client disconnect.
+  `B_START`/`B_STOP` in a closed loop.
+- Safety: firmware auto-stops B after `SERVO_B_MAX_RUN_MS` (30s) and on disconnect.
 - On boot, firmware sets T = 90° and B = stopped.

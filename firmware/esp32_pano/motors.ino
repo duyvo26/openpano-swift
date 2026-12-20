@@ -19,7 +19,7 @@ unsigned long lastStepT = 0;
 bool movingB = false;
 int dirB = 0;
 int magB = SERVO_B_DEFAULT_MAG;
-unsigned long startB = 0;
+unsigned long bStartMs = 0;
 
 void motorsInit() {
   servoT.attach(servoPinT);
@@ -68,7 +68,7 @@ void startB(int dir, int mag) {
   magB = mag;
   servoB.write(SERVO_B_STOP + dirB * magB);
   movingB = true;
-  startB = millis();
+  bStartMs = millis();
 }
 
 void stopB() {
@@ -78,7 +78,7 @@ void stopB() {
 }
 
 void tickB() {
-  if (movingB && millis() - startB > SERVO_B_MAX_RUN_MS) {
+  if (movingB && millis() - bStartMs > SERVO_B_MAX_RUN_MS) {
     stopB();
   }
 }

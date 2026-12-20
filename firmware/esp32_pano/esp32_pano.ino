@@ -1,10 +1,10 @@
 // ======================================================
-// OpenPano Rig v2 — ESP32 WiFi AP + TCP server
+// OpenPano Rig v2 — ESP32 BLE GATT server
 //
-// Protocol (line based, request id):
-//   App -> ESP32:  #<seq> <CMD> [args]\n
-//   ESP32 -> App:  #<seq> OK [data]\n
-//                  #<seq> ERR <reason>\n
+// Protocol (request id):
+//   App -> ESP32 (write):  #<seq> <CMD> [args]
+//   ESP32 -> App (notify): #<seq> OK [data]
+//                          #<seq> ERR <reason>
 //
 // Commands:
 //   PING                       -> OK
@@ -17,19 +17,24 @@
 //   BEEP                       -> OK
 // ======================================================
 
-#include <WiFi.h>
+#include <BLE.h>
 #include "config.h"
 
-extern WiFiServer server;
+static const BLEUUID SERVICE_UUID(BLE_SERVICE_UUID);
+static const BLEUUID CHAR_UUID(BLE_CHAR_UUID);
 
-WiFiServer server(WIFI_TCP_PORT);
-WiFiClient client;
+BLEServer bleServer;
+BLECharacteristic controlChr;
 
-String lineBuf = "";
+bool bleConnected = false;
 String pendingTSeq = "";
 unsigned long tDoneAfter = 0;
 unsigned long lastDisplayMs = 0;
-unsigned long lastClientMs = 0;
+
+// Incoming write buffer (filled by BLE callback, consumed in loop).
+portMUX_TYPE lineMux = portMUX_INITIALIZER_UNLOCKED;
+char incomingLine[LINE_MAX_LEN + 8];
+bool incomingReady = false;
 
 void setupDisplay();
 void updateDisplay(int tAngle, bool bMoving, bool clientConnected);
@@ -45,9 +50,9 @@ int getAngleT();
 
 // ── Reply helpers ──────────────────────────────────────
 void sendRawLine(const String &s) {
-  if (client && client.connected()) {
-    client.println(s);
-  }
+  if (!controlChr) return;
+  controlChr.setValue(s);
+  controlChr.notify();
 }
 
 void sendOK(const String &seq, const String &data = "") {
@@ -60,6 +65,21 @@ void sendERR(const String &seq, const String &reason) {
 }
 
 // ── Command handling ───────────────────────────────────
+void handleMoveT(const String &seq, int deg) {
+  deg = constrain(deg, SERVO_T_MIN, SERVO_T_MAX);
+  if (isTMoving()) {
+    sendERR(seq, "busy");
+    return;
+  }
+  if (deg == getAngleT()) {
+    sendOK(seq);
+    return;
+  }
+  pendingTSeq = seq;
+  tDoneAfter = 0;
+  startMoveT(deg);
+}
+
 void handleCommand(const String &seq, String cmd, String args) {
   cmd.toUpperCase();
   args.trim();
@@ -71,8 +91,7 @@ void handleCommand(const String &seq, String cmd, String args) {
   } else if (cmd == "HOME_T") {
     handleMoveT(seq, SERVO_T_HOME);
   } else if (cmd == "MOVE_T") {
-    int deg = args.toInt();
-    handleMoveT(seq, deg);
+    handleMoveT(seq, args.toInt());
   } else if (cmd == "B_START") {
     int sp = args.indexOf(' ');
     int dir = (sp < 0 ? args : args.substring(0, sp)).toInt();
@@ -92,21 +111,6 @@ void handleCommand(const String &seq, String cmd, String args) {
   } else {
     sendERR(seq, "unknown");
   }
-}
-
-void handleMoveT(const String &seq, int deg) {
-  deg = constrain(deg, SERVO_T_MIN, SERVO_T_MAX);
-  if (isTMoving()) {
-    sendERR(seq, "busy");
-    return;
-  }
-  if (deg == getAngleT()) {
-    sendOK(seq);
-    return;
-  }
-  pendingTSeq = seq;
-  tDoneAfter = 0;
-  startMoveT(deg);
 }
 
 void handleLine(String line) {
@@ -152,49 +156,85 @@ void setup() {
   pinMode(buzzerPin, OUTPUT);
   digitalWrite(buzzerPin, LOW);
 
-  WiFi.mode(WIFI_AP);
-  WiFi.softAP(WIFI_SSID, WIFI_PASSWORD);
-  server.begin();
-  Serial.print("AP: ");
-  Serial.println(WIFI_SSID);
-  Serial.print("IP: ");
-  Serial.println(WiFi.softAPIP());
+  if (!BLE.begin(BLE_DEVICE_NAME)) {
+    Serial.println("BLE init failed");
+    return;
+  }
+  bleServer = BLE.createServer();
+  if (!bleServer) {
+    Serial.println("BLE server failed");
+    return;
+  }
+
+  bleServer.onConnect([](BLEServer s, const BLEConnInfo &conn) {
+    bleConnected = true;
+    stopB();
+    pendingTSeq = "";
+    Serial.println("BLE client connected");
+  });
+  bleServer.onDisconnect([](BLEServer s, const BLEConnInfo &conn, uint8_t reason) {
+    bleConnected = false;
+    stopB();
+    pendingTSeq = "";
+    Serial.println("BLE client disconnected");
+    BLE.startAdvertising();
+  });
+
+  BLEService svc = bleServer.createService(SERVICE_UUID);
+  if (!svc) {
+    Serial.println("BLE service failed");
+    return;
+  }
+  controlChr = svc.createCharacteristic(
+    CHAR_UUID,
+    BLEProperty::Write | BLEProperty::Notify,
+    BLEPermission::WriteOpen
+  );
+  if (!controlChr) {
+    Serial.println("BLE characteristic failed");
+    return;
+  }
+  controlChr.setValue("");
+  controlChr.onWrite([](BLECharacteristic c, const BLEConnInfo &conn) {
+    String s = c.getStringValue();
+    s.trim();
+    if (s.length() == 0 || s.length() > LINE_MAX_LEN) return;
+    portENTER_CRITICAL(&lineMux);
+    if (!incomingReady) {
+      strncpy(incomingLine, s.c_str(), LINE_MAX_LEN + 2);
+      incomingLine[LINE_MAX_LEN + 2] = '\0';
+      incomingReady = true;
+    }
+    portEXIT_CRITICAL(&lineMux);
+  });
+
+  if (!bleServer.start()) {
+    Serial.println("BLE server start failed");
+    return;
+  }
+  BLEAdvertising adv = BLE.getAdvertising();
+  adv.addServiceUUID(SERVICE_UUID);
+  if (!adv.start()) {
+    Serial.println("BLE advertising failed");
+    return;
+  }
+  Serial.print("BLE ready: ");
+  Serial.println(BLE_DEVICE_NAME);
 }
 
 void loop() {
-  // ── Accept / replace client ─────────────────────────
-  WiFiClient incoming = server.accept();
-  if (incoming) {
-    if (client) {
-      stopB();
-      client.stop();
-    }
-    client = incoming;
-    lineBuf = "";
-    pendingTSeq = "";
-    lastClientMs = millis();
-    Serial.println("CLIENT_CONNECTED");
+  // ── Process incoming command ────────────────────────
+  String line;
+  bool hasLine = false;
+  portENTER_CRITICAL(&lineMux);
+  if (incomingReady) {
+    line = String(incomingLine);
+    incomingReady = false;
+    hasLine = true;
   }
-
-  if (client && !client.connected()) {
-    stopB();
-    client.stop();
-    pendingTSeq = "";
-    Serial.println("CLIENT_DISCONNECTED");
-  }
-
-  // ── Read commands ───────────────────────────────────
-  if (client && client.connected()) {
-    while (client.available()) {
-      char c = client.read();
-      if (c == '\n') {
-        lastClientMs = millis();
-        handleLine(lineBuf);
-        lineBuf = "";
-      } else if (c != '\r') {
-        if (lineBuf.length() < LINE_MAX_LEN + 4) lineBuf += c;
-      }
-    }
+  portEXIT_CRITICAL(&lineMux);
+  if (hasLine) {
+    handleLine(line);
   }
 
   // ── Motor state machines ────────────────────────────
@@ -226,6 +266,6 @@ void loop() {
   // ── OLED ────────────────────────────────────────────
   if (millis() - lastDisplayMs > 250) {
     lastDisplayMs = millis();
-    updateDisplay(getAngleT(), isBMoving(), client && client.connected());
+    updateDisplay(getAngleT(), isBMoving(), bleConnected);
   }
 }

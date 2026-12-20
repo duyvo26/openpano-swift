@@ -13,7 +13,6 @@ struct RigTestView: View {
     @State private var targetT: Double = 90
     @State private var bMag: Double = 10
     @State private var rawCommand: String = "STATUS"
-    @AppStorage(ESP32RigController.hostKey) private var host: String = "192.168.4.1"
 
     var body: some View {
         Form {
@@ -30,10 +29,7 @@ struct RigTestView: View {
                         }
                     }
                 }
-                TextField("IP ESP32", text: $host)
-                    .keyboardType(.numbersAndPunctuation)
-                    .autocorrectionDisabled()
-                Text("Wi-Fi phải là ESP32_PANO (mặc định 192.168.4.1:80)")
+                Text("Kết nối BLE tới thiết bị \(ESP32RigController.deviceName)")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -117,7 +113,7 @@ struct RigTestView: View {
             }
             if !rig.isConnected {
                 Task {
-                    append("connecting to \(host)...")
+                    append("scanning for \(ESP32RigController.deviceName)...")
                     await rig.connect()
                     append("state: \(rig.state), connected=\(rig.isConnected)")
                 }

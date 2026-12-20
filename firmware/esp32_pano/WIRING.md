@@ -16,5 +16,8 @@
 - **B (GPIO 12)**: 360° continuous. Firmware only starts/stops via `B_START <dir> [mag]`
   and `B_STOP`; angle is measured by the app using ARKit yaw.
 
+## BLE
+Firmware advertises BLE device name `ESP32_PANO`; no Wi-Fi AP is used.
+
 ## Protocol
 See `docs/RIG_PROTOCOL.md`.
