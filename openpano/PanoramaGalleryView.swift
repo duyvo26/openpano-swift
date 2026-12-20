@@ -308,10 +308,38 @@ struct SettingsView: View {
     @AppStorage(PanoSettings.resolutionIndexKey) private var resolutionIndex: Int = 0
     @AppStorage(PanoSettings.jpegQualityKey) private var jpegQuality: Double = 0.95
     @AppStorage(PanoSettings.scanModeKey) private var scanMode: Int = 0
+    @State private var rig = ESP32RigController.shared
+
+    private var rigStateText: String {
+        switch rig.state {
+        case .connected: return "Đã kết nối \(ESP32RigController.deviceName)"
+        case .connecting: return "Đang tìm \(ESP32RigController.deviceName)..."
+        case .disconnected: return "Chưa kết nối"
+        case .error(let msg): return "Lỗi: \(msg)"
+        }
+    }
 
     var body: some View {
         NavigationStack {
             Form {
+                Section("Kết nối Bluetooth") {
+                    HStack {
+                        Text(rigStateText)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(rig.isConnected ? .green : .primary)
+                        Spacer()
+                        Button(rig.isConnected ? "Ngắt" : "Kết nối") {
+                            Task {
+                                if rig.isConnected { rig.disconnect() }
+                                else { await rig.connect() }
+                            }
+                        }
+                    }
+                    Text("Bật Bluetooth và để app quét thiết bị \(ESP32RigController.deviceName).")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("Độ phân giải xuất") {
                     Picker("Độ phân giải", selection: $resolutionIndex) {
                         ForEach(PanoSettings.resolutionChoices) { choice in
