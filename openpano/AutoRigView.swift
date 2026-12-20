@@ -17,6 +17,7 @@ struct AutoRigOverlay: View {
     @State private var debugLog: [String] = []
 
     var body: some View {
+        GeometryReader { geo in
         ZStack {
             Color.black.opacity(0.25).ignoresSafeArea()
 
@@ -81,20 +82,22 @@ struct AutoRigOverlay: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6))
                 }
             }
-            .padding()
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .padding(10)
+            .rotationEffect(.degrees(-90))
+            .position(x: geo.size.width / 2, y: geo.size.height - 230)
+        }
         }
         .onAppear {
             rig.onSend = { cmd in
                 DispatchQueue.main.async {
                     debugLog.append(">>> \(cmd)")
-                    if debugLog.count > 10 { debugLog.removeFirst() }
+                    if debugLog.count > 4 { debugLog.removeFirst() }
                 }
             }
             rig.onReceive = { line in
                 DispatchQueue.main.async {
                     debugLog.append("<<< \(line)")
-                    if debugLog.count > 10 { debugLog.removeFirst() }
+                    if debugLog.count > 4 { debugLog.removeFirst() }
                 }
             }
             rig.onSendError = { err in

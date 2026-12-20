@@ -234,7 +234,6 @@ struct Panorama360CaptureView: View {
                     captureOverlay
                 } else {
                     AutoRigOverlay(targets: autoTargets, pose: pose, onCapture: { performCapture() })
-                        .rotationEffect(.degrees(-90))
 
                     GeometryReader { geometry in
                         scanVisuals(geometry)
@@ -242,13 +241,7 @@ struct Panorama360CaptureView: View {
                 }
 
                 captureTopBar
-                    .rotationEffect(.degrees(-90))
-
                 sensorHUD
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                    .padding(.leading, 16)
-                    .padding(.bottom, 20)
-                    .rotationEffect(.degrees(-90))
             }
         }
         .alert("Ghép ảnh thất bại", isPresented: $showError) {
@@ -264,14 +257,14 @@ struct Panorama360CaptureView: View {
     }
 
     private var captureTopBar: some View {
-        VStack {
-            HStack(spacing: 12) {
+        GeometryReader { geo in
+            HStack(spacing: 10) {
                 Button(action: { dismiss() }) {
-                    Image(systemName: "xmark")
+                    Image(systemName: "arrow.left")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(width: 44, height: 44)
-                        .background(Color.black.opacity(0.4))
+                        .background(Color.black.opacity(0.45))
                         .clipShape(Circle())
                 }
 
@@ -280,25 +273,26 @@ struct Panorama360CaptureView: View {
                     Text("Auto move").tag(1)
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 220)
-
-                Spacer()
+                .frame(width: 180)
 
                 if captureMode == 0 && totalPhotoCount >= 2 {
                     Button(action: performEarlyFinish) {
                         Text("Xong")
-                            .font(.system(size: 16, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold))
                             .foregroundColor(.black)
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 10)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
                             .background(Color.white)
                             .clipShape(Capsule())
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 60)
-            Spacer()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Color.black.opacity(0.35))
+            .clipShape(Capsule())
+            .rotationEffect(.degrees(-90))
+            .position(x: geo.size.width - 70, y: geo.size.height / 2)
         }
     }
 
@@ -307,17 +301,21 @@ struct Panorama360CaptureView: View {
     }
 
     private var sensorHUD: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("YAW   \(degText(currentYaw))")
-            Text("PITCH \(degText(currentPitch))")
-            Text("ROLL  \(degText(currentRoll))")
+        GeometryReader { geo in
+            VStack(alignment: .leading, spacing: 2) {
+                Text("YAW   \(degText(currentYaw))")
+                Text("PITCH \(degText(currentPitch))")
+                Text("ROLL  \(degText(currentRoll))")
+            }
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .foregroundColor(.white)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.black.opacity(0.55))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .rotationEffect(.degrees(-90))
+            .position(x: 105, y: 85)
         }
-        .font(.system(size: 11, weight: .semibold, design: .monospaced))
-        .foregroundColor(.white)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color.black.opacity(0.55))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     private var autoTargets: [AutoCaptureTarget] {
