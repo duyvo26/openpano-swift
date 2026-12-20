@@ -140,8 +140,7 @@ struct Panorama360CaptureView: View {
     // ESP32 rig
     @State private var rig = ESP32RigController.shared
     @State private var useRig = false
-    @State private var autoCapturing = false
-    @State private var rigStatus = ""
+    @State private var autoRunner = AutoCaptureRunner()
     @State private var rigMode = false
 
     private let captureFeedback = UIImpactFeedbackGenerator(style: .rigid)
@@ -475,10 +474,18 @@ struct Panorama360CaptureView: View {
                 .foregroundColor(.white)
 
             if rig.isConnected {
-                if autoCapturing {
-                    Text(rigStatus.isEmpty ? "Đang auto capture..." : rigStatus)
+                if autoRunner.isRunning {
+                    Text(autoRunner.statusText.isEmpty ? "Đang auto capture..." : autoRunner.statusText)
                         .font(.system(size: 14))
                         .foregroundColor(.yellow)
+                    Button(action: { autoRunner.cancel(rig: rig) }) {
+                        Text("Dừng")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 10)
+                            .background(Capsule().fill(Color.red.opacity(0.8)))
+                    }
                 } else {
                     Button(action: startAutoCapture) {
                         Text("Bắt đầu auto capture")
@@ -487,6 +494,11 @@ struct Panorama360CaptureView: View {
                             .padding(.horizontal, 32)
                             .padding(.vertical, 16)
                             .background(Capsule().fill(Color.white))
+                    }
+                    if !autoRunner.statusText.isEmpty {
+                        Text(autoRunner.statusText)
+                            .font(.system(size: 13))
+                            .foregroundColor(.yellow)
                     }
                 }
             } else {
@@ -548,7 +560,7 @@ struct Panorama360CaptureView: View {
 
                         Spacer()
 
-                        if rig.isConnected && totalPhotoCount == 0 && !autoCapturing {
+                        if rig.isConnected && totalPhotoCount == 0 && !autoRunner.isRunning {
                             Button(action: startAutoCapture) {
                                 Text("Auto")
                                     .font(.system(size: 16, weight: .semibold))
@@ -618,14 +630,14 @@ struct Panorama360CaptureView: View {
 
                     if rig.isConnected && totalPhotoCount == 0 {
                         VStack(spacing: 12) {
-                            Text(autoCapturing ? "Đang auto capture..." : "Rig đã kết nối")
+                            Text(autoRunner.isRunning ? "Đang auto capture..." : "Rig đã kết nối")
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundColor(.white)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 8)
                                 .background(Color.black.opacity(0.6))
                                 .clipShape(Capsule())
-                            if !autoCapturing {
+                            if !autoRunner.isRunning {
                                 Button(action: startAutoCapture) {
                                     Text("Bắt đầu auto capture")
                                         .font(.system(size: 17, weight: .semibold))
@@ -635,8 +647,8 @@ struct Panorama360CaptureView: View {
                                         .background(Capsule().fill(Color.white))
                                 }
                             }
-                            if !rigStatus.isEmpty {
-                                Text(rigStatus)
+                            if !autoRunner.statusText.isEmpty {
+                                Text(autoRunner.statusText)
                                     .font(.system(size: 12))
                                     .foregroundColor(.yellow)
                                     .padding(8)
@@ -989,40 +1001,18 @@ struct Panorama360CaptureView: View {
     }
 
     private func startAutoCapture() {
-        guard rig.isConnected, !autoCapturing else { return }
-        autoCapturing = true
-        rigStatus = "Đang home..."
-        Task {
-            let ok = await rig.home()
-            guard ok else {
-                await MainActor.run { rigStatus = "Home thất bại/timeout"; autoCapturing = false }
-                return
-            }
-            await MainActor.run { rigStatus = "Đang capture..." }
-            try? await Task.sleep(nanoseconds: 200_000_000)
-
-            let plan = manualPlan
-            for (index, step) in plan.enumerated() {
-                let row = step.row
-                let pitchDeg = Int((90.0 - row.targetPitch * 180.0 / .pi).rounded())
-                let yawDeg = Int((step.yawOffset * 180.0 / .pi).truncatingRemainder(dividingBy: 360.0))
-                let yawDegWrapped = yawDeg < 0 ? yawDeg + 360 : yawDeg
-
-                await MainActor.run { rigStatus = "Cột \(step.column + 1)/\(Self.manualColumnCount) · \(row.displayName) (\(index + 1)/\(plan.count))" }
-                let tOk = await rig.moveT(degrees: pitchDeg)
-                let bOk = await rig.moveB(degrees: yawDegWrapped)
-                if !tOk || !bOk {
-                    await MainActor.run { rigStatus = "Di chuyển thất bại/timeout"; autoCapturing = false }
-                    return
-                }
-                try? await Task.sleep(nanoseconds: 150_000_000)
-
-                await MainActor.run { performCapture() }
-                try? await Task.sleep(nanoseconds: 300_000_000)
-            }
-
-            await MainActor.run { autoCapturing = false; rigStatus = "Hoàn tất" }
+        guard rig.isConnected, !autoRunner.isRunning else { return }
+        let targets = manualPlan.map { step -> AutoCaptureTarget in
+            let pitchDeg = Int((90.0 - step.row.targetPitch * 180.0 / .pi).rounded())
+            var yawDeg = Int((step.yawOffset * 180.0 / .pi).truncatingRemainder(dividingBy: 360.0))
+            if yawDeg < 0 { yawDeg += 360 }
+            return AutoCaptureTarget(
+                label: "Cột \(step.column + 1)/\(Self.manualColumnCount) · \(step.row.displayName)",
+                pitchDegrees: pitchDeg,
+                yawDegrees: yawDeg
+            )
         }
+        autoRunner.start(rig: rig, targets: targets, onCapture: { performCapture() })
     }
 
     private func performMultiRowStitching() {
