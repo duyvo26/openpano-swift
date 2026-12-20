@@ -234,23 +234,21 @@ struct Panorama360CaptureView: View {
                     captureOverlay
                 } else {
                     AutoRigOverlay(targets: autoTargets, pose: pose, onCapture: { performCapture() })
-                        .rotationEffect(.degrees(deviceLandscape ? 90 : 0))
+                        .rotationEffect(.degrees(90))
 
-                    if deviceLandscape {
-                        GeometryReader { geometry in
-                            scanVisuals(geometry)
-                        }
+                    GeometryReader { geometry in
+                        scanVisuals(geometry)
                     }
                 }
 
                 captureTopBar
-                    .rotationEffect(.degrees(deviceLandscape ? 90 : 0))
+                    .rotationEffect(.degrees(90))
 
                 sensorHUD
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                     .padding(.leading, 16)
                     .padding(.bottom, 20)
-                    .rotationEffect(.degrees(deviceLandscape ? 90 : 0))
+                    .rotationEffect(.degrees(90))
             }
         }
         .alert("Ghép ảnh thất bại", isPresented: $showError) {
@@ -576,21 +574,13 @@ struct Panorama360CaptureView: View {
     private var captureOverlay: some View {
         GeometryReader { geometry in
             ZStack {
-                if isPanning || deviceLandscape {
-                    scanVisuals(geometry)
-                } else {
-                    rotatePhonePrompt
-                        .transition(.opacity)
-                        .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
-                }
+                scanVisuals(geometry)
             }
-            .animation(.easeInOut(duration: 0.4), value: isPanning)
         }
     }
 
     /// Whether we're in pitch-aiming mode (pitch is outside tolerance for the active row)
     private var isPitchAimingMode: Bool {
-        guard isPanning else { return false }
         let pitchDelta = abs(currentPitch - activeRow.targetPitch)
         return pitchDelta >= activeRow.pitchTolerance
     }
