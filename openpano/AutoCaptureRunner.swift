@@ -2,9 +2,9 @@
 //  AutoCaptureRunner.swift
 //  openpano
 //
-//  Automated capture on the ESP32 rig. The app only sends control commands;
-//  the phone's ARKit pose (yaw/pitch) is the source of truth for verifying
-//  that the rig has reached each target orientation.
+//  Automated capture on the ESP32 rig. The app only sends control commands
+//  (MOVE_T / MOVE_B / RESET_B) and uses the phone's ARKit pose (yaw/pitch)
+//  as the source of truth for verifying position and rotation.
 //
 
 import Foundation
@@ -22,7 +22,7 @@ struct AutoCaptureTarget: Equatable {
     let label: String
     let pitchDegrees: Int   // servo T command: 0...180 (90 = level)
     let targetPitch: Float  // expected ARKit pitch in radians
-    let yawOffset: Float    // desired yaw relative to start, in radians
+    let yawOffset: Float    // desired yaw offset from start, in radians
     let isPole: Bool        // zenith/nadir: yaw is irrelevant
 }
 
@@ -31,7 +31,6 @@ struct AutoCaptureTarget: Equatable {
 final class AutoCaptureRunner {
     enum Phase: Equatable {
         case idle
-        case calibrating
         case moving(label: String, index: Int, total: Int)
         case capturing(index: Int, total: Int)
         case done
@@ -44,16 +43,14 @@ final class AutoCaptureRunner {
 
     private var runTask: Task<Void, Never>?
 
-    private let moveSettleNs: UInt64 = 150_000_000
+    private let moveSettleNs: UInt64 = 200_000_000
     private let betweenShotsNs: UInt64 = 300_000_000
-    private let yawTolerance: Float = 0.05      // ~3°
+    private let yawTolerance: Float = 0.07      // ~4°
     private let pitchTolerance: Float = 0.18    // ~10°
-    private let msPerDegree: Float = 5000.0 / 360.0
 
     var statusText: String {
         switch phase {
         case .idle: return ""
-        case .calibrating: return "Đang hiệu chuẩn chiều xoay..."
         case .moving(let label, let index, let total): return "\(label) (\(index + 1)/\(total))"
         case .capturing(let index, let total): return "Đang chụp (\(index + 1)/\(total))"
         case .done: return "Hoàn tất"
@@ -71,29 +68,19 @@ final class AutoCaptureRunner {
         guard !isRunning, !targets.isEmpty else { return }
         runTask?.cancel()
         isRunning = true
-        phase = .calibrating
+        phase = .moving(label: "Chuẩn bị", index: 0, total: targets.count)
 
         runTask = Task { [weak self] in
             guard let self else { return }
             guard rig.isConnected else { return self.finish(.failed("Chưa kết nối rig")) }
 
-            // 1. Determine which direction positive MOVE_B_DUR rotates the yaw.
-            let yawBefore = pose.yaw
-            let calOk = await rig.moveBForDuration(milliseconds: 120)
-            guard !Task.isCancelled else {
-                await rig.stop()
-                return self.finish(.cancelled)
+            // Define the yaw origin without moving the rig.
+            if await self.resetBWithRetry(rig: rig) == false {
+                return self.finish(.failed("Không reset được servo B"))
             }
-            guard calOk else { return self.finish(.failed("Không điều khiển được servo B")) }
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            let deltaYaw = Self.wrapAngle(pose.yaw - yawBefore)
-            let yawSign: Float = deltaYaw >= 0 ? 1 : -1
             let referenceYaw = pose.yaw
-
-            // 2. Level T (servo 180°) to 90 before moving around.
-            guard await self.moveTWithRetry(rig: rig, pose: pose, targetPitch: 0) else {
-                return self.finish(.failed("Không cân bằng được servo T"))
-            }
+            // Direction of forward rotation in sensor-yaw space, learned on first rotation.
+            var yawDirection: Float?
 
             for (index, target) in targets.enumerated() {
                 guard !Task.isCancelled else {
@@ -109,13 +96,26 @@ final class AutoCaptureRunner {
                 }
 
                 // Yaw: closed loop using ARKit yaw as feedback (skip at poles).
-                if !target.isPole {
-                    let desiredYaw = Self.wrapAngle(referenceYaw + target.yawOffset)
+                if !target.isPole && abs(target.yawOffset) > 0.01 {
+                    if yawDirection == nil {
+                        // First rotation: rotate forward by the target's angle to learn sign.
+                        let commandDeg = target.yawOffset * 180.0 / Float.pi
+                        let before = pose.yaw
+                        guard await self.forwardRotate(rig: rig, degrees: commandDeg) else {
+                            return self.finish(.failed("Không quay được servo B"))
+                        }
+                        try? await Task.sleep(nanoseconds: self.moveSettleNs)
+                        let measured = Self.wrapAngle(pose.yaw - before)
+                        yawDirection = measured >= 0 ? 1 : -1
+                    }
+
+                    guard let dir = yawDirection else { continue }
+                    let desiredYaw = Self.wrapAngle(referenceYaw + target.yawOffset * dir)
                     guard await self.rotateToYaw(
                         rig: rig,
                         pose: pose,
                         desiredYaw: desiredYaw,
-                        yawSign: yawSign
+                        yawDirection: dir
                     ) else {
                         return self.finish(.failed("Không quay tới góc mong muốn"))
                     }
@@ -140,7 +140,15 @@ final class AutoCaptureRunner {
 
     // MARK: - Servo helpers
 
-    /// Move tilt servo and wait until ARKit pitch confirms the target (with reconnect retry).
+    private func resetBWithRetry(rig: ESP32RigController) async -> Bool {
+        if await rig.resetB() { return true }
+        rig.disconnect()
+        await rig.connect()
+        guard rig.isConnected else { return false }
+        return await rig.resetB()
+    }
+
+    /// Rotate tilt servo and wait until ARKit pitch confirms the target (with reconnect retry).
     private func moveTWithRetry(rig: ESP32RigController, pose: CapturePoseTracker, targetPitch: Float) async -> Bool {
         let degrees = Int((90.0 - Double(targetPitch) * 180.0 / Double.pi).rounded())
         var ok = await rig.moveT(degrees: degrees)
@@ -153,40 +161,53 @@ final class AutoCaptureRunner {
         }
         guard ok else { return false }
 
-        // Verify with sensor (ARKit pitch), up to ~1.5s.
         for _ in 0..<15 {
             if abs(pose.pitch - targetPitch) <= pitchTolerance { return true }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        return true // trust the servo; small mismatch won't block capture
+        return true
     }
 
-    /// Closed-loop yaw rotation using MOVE_B_DUR + ARKit yaw feedback.
+    /// Rotate servo B forward by `degrees` using RESET_B + MOVE_B|n (firmware moves forward only).
+    private func forwardRotate(rig: ESP32RigController, degrees: Float) async -> Bool {
+        var deg = Int(degrees.rounded())
+        if deg <= 0 { deg += 360 }
+        deg = max(1, min(360, deg))
+
+        if await resetBWithRetry(rig: rig) == false { return false }
+        var ok = await rig.moveB(degrees: deg)
+        if !ok && !Task.isCancelled {
+            rig.disconnect()
+            await rig.connect()
+            if rig.isConnected {
+                if await rig.resetB() == false { return false }
+                ok = await rig.moveB(degrees: deg)
+            }
+        }
+        return ok
+    }
+
+    /// Closed-loop yaw correction using ARKit yaw feedback and forward-only rotation.
     private func rotateToYaw(
         rig: ESP32RigController,
         pose: CapturePoseTracker,
         desiredYaw: Float,
-        yawSign: Float
+        yawDirection: Float
     ) async -> Bool {
-        for _ in 0..<5 {
+        for _ in 0..<4 {
             if Task.isCancelled { return false }
             let error = Self.wrapAngle(desiredYaw - pose.yaw)
             if abs(error) < yawTolerance { return true }
 
-            let degrees = error * 180.0 / Float.pi
-            let durationMs = Int((degrees * yawSign * msPerDegree).rounded())
-            if abs(durationMs) < 40 { return true }
-
-            let clamped = max(-30000, min(30000, durationMs))
-            var ok = await rig.moveBForDuration(milliseconds: clamped)
-            if !ok && !Task.isCancelled {
-                rig.disconnect()
-                await rig.connect()
-                if rig.isConnected {
-                    ok = await rig.moveBForDuration(milliseconds: clamped)
-                }
+            let errorDeg = error * 180.0 / Float.pi
+            // Forward rotation changes sensor yaw by yawDirection * cmdDeg.
+            var cmdDeg = errorDeg * yawDirection
+            if cmdDeg < 0 {
+                // Can't rotate backward; forward equivalent. Small overshoot: accept.
+                if abs(cmdDeg) < 6 { return true }
+                cmdDeg += 360
             }
-            guard ok else { return false }
+            guard await forwardRotate(rig: rig, degrees: cmdDeg) else { return false }
             try? await Task.sleep(nanoseconds: 350_000_000)
         }
         return abs(Self.wrapAngle(desiredYaw - pose.yaw)) < 2 * yawTolerance

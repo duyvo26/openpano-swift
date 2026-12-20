@@ -206,6 +206,12 @@ final class ESP32RigController {
         return resp == "MOVEDONE"
     }
 
+    /// Reset firmware's tracked B angle to 0 without physically rotating.
+    func resetB() async -> Bool {
+        let resp = await sendAndWait(match: { $0 == "MOVEDONE" }, command: "RESET_B", timeout: 5)
+        return resp == "MOVEDONE"
+    }
+
     func getStatus() async -> (Int, Int)? {
         guard let resp = await sendAndWait(match: { $0.hasPrefix("STATUS|") }, command: "GET_STATUS", timeout: 5) else { return nil }
         let parts = resp.split(separator: "|")
