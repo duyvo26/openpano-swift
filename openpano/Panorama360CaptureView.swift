@@ -234,9 +234,17 @@ struct Panorama360CaptureView: View {
                     captureOverlay
                 } else {
                     AutoRigOverlay(targets: autoTargets, pose: pose, onCapture: { performCapture() })
+                        .rotationEffect(.degrees(deviceLandscape ? 90 : 0))
                 }
 
                 captureTopBar
+                    .rotationEffect(.degrees(deviceLandscape ? 90 : 0))
+
+                sensorHUD
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(.leading, 16)
+                    .padding(.bottom, 20)
+                    .rotationEffect(.degrees(deviceLandscape ? 90 : 0))
             }
         }
         .alert("Ghép ảnh thất bại", isPresented: $showError) {
@@ -288,6 +296,24 @@ struct Panorama360CaptureView: View {
             .padding(.top, 60)
             Spacer()
         }
+    }
+
+    private func degText(_ radians: Float) -> String {
+        String(format: "%.1f°", radians * 180.0 / .pi)
+    }
+
+    private var sensorHUD: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("YAW   \(degText(currentYaw))")
+            Text("PITCH \(degText(currentPitch))")
+            Text("ROLL  \(degText(currentRoll))")
+        }
+        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+        .foregroundColor(.white)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.black.opacity(0.55))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     private var autoTargets: [AutoCaptureTarget] {
