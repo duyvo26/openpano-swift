@@ -25,7 +25,7 @@ void motorsInit() {
   servoT.attach(servoPinT);
   servoB.attach(servoPinB);
   servoT.write(SERVO_T_HOME);
-  servoB.write(SERVO_B_STOP);
+  servoB.writeMicroseconds(SERVO_B_US_STOP);
   angleT = SERVO_T_HOME;
   targetT = SERVO_T_HOME;
   movingT = false;
@@ -66,13 +66,15 @@ void startB(int dir, int mag) {
   mag = constrain(mag, SERVO_B_MIN_MAG, SERVO_B_MAX_MAG);
   dirB = dir;
   magB = mag;
-  servoB.write(SERVO_B_STOP + dirB * magB);
+  int us = SERVO_B_US_STOP + dirB * magB * SERVO_B_US_PER_MAG;
+  us = constrain(us, 1000, 2000);
+  servoB.writeMicroseconds(us);
   movingB = true;
   bStartMs = millis();
 }
 
 void stopB() {
-  servoB.write(SERVO_B_STOP);
+  servoB.writeMicroseconds(SERVO_B_US_STOP);
   movingB = false;
   dirB = 0;
 }

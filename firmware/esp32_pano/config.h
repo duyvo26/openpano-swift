@@ -22,8 +22,11 @@ const unsigned long T_STEP_INTERVAL_MS = 10;
 const unsigned long T_SETTLE_MS = 50;
 
 // ── Servo B (360°, continuous) ────────────────────────────────────────────
-const int SERVO_B_STOP = 90;
-const int SERVO_B_DEFAULT_MAG = 10;  // ±10° from stop
+// Driven in microseconds directly (writeMicroseconds), independent of angle mapping.
+// 1500us = stop; 1300us / 1700us = CW / CCW.
+const int SERVO_B_US_STOP = 1500;
+const int SERVO_B_US_PER_MAG = 20;   // ±200us for mag 10
+const int SERVO_B_DEFAULT_MAG = 10;
 const int SERVO_B_MIN_MAG = 3;
 const int SERVO_B_MAX_MAG = 20;
 const unsigned long SERVO_B_MAX_RUN_MS = 30000; // safety auto-stop
