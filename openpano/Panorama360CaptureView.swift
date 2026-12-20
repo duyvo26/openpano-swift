@@ -437,6 +437,34 @@ struct Panorama360CaptureView: View {
 
     @ViewBuilder
     private var rigPanelOverlay: some View {
+        ZStack {
+        // Top bar: close + mode toggle
+        VStack {
+            HStack(spacing: 12) {
+                Button(action: { dismiss() }) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color.black.opacity(0.4))
+                        .clipShape(Circle())
+                }
+                Button(action: { rigMode.toggle() }) {
+                    Text(rigMode ? "Rig" : "Thủ công")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.4))
+                        .clipShape(Capsule())
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 60)
+            Spacer()
+        }
+
         VStack(spacing: 20) {
             Text(rig.isConnected ? "Rig đã kết nối" : "Chưa kết nối rig")
                 .font(.system(size: 18, weight: .bold))
@@ -470,6 +498,7 @@ struct Panorama360CaptureView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.black.opacity(0.3))
+        }
     }
 
     private var captureOverlay: some View {
