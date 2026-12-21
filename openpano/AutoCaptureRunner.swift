@@ -3,7 +3,7 @@
 //  openpano
 //
 //  Automated capture on the ESP32 OpenPano Rig v2.
-//  - Servo T (180°): absolute angles verified with ARKit pitch.
+//  - Servo T (180°): closed-loop tilt control driven by ARKit pitch feedback.
 //  - Servo B (360° continuous): started/stopped via B_START/B_STOP while
 //    ARKit yaw is polled in a closed loop until the target yaw is reached.
 //
@@ -47,13 +47,24 @@ final class AutoCaptureRunner {
     private let moveSettleNs: UInt64 = 80_000_000
     private let betweenShotsNs: UInt64 = 100_000_000
     private let yawToleranceDeg: Float = 3.5
-    private let pitchToleranceRad: Float = 0.18
+    private let tiltToleranceRad: Float = 0.06
+    private let tiltPoleToleranceRad: Float = 0.22
+    private let tiltMaxErrorRad: Float = 0.18
 
     private final class YawState {
         /// Firmware pulse direction (+1/-1) that increases ARKit yaw.
         var positiveDir: Int?
         /// Measured rotation speed in degrees per millisecond (magnitude).
         var rateDegPerMs: Float = 0.06
+    }
+
+    private final class TiltState {
+        /// ARKit pitch (radians) measured while servo T is at 90° (home).
+        var pitchAtHome: Float = 0
+        /// Signed Δpitch (radians) per +1° of servo T angle.
+        var slopeRadPerDeg: Float = -.pi / 180
+        /// Last commanded servo T angle in degrees.
+        var lastAngleDeg: Int = 105
     }
 
     var statusText: String {
@@ -88,27 +99,29 @@ final class AutoCaptureRunner {
             }
             let referenceYaw = pose.yaw
             let yawState = YawState()
+            let tiltState = TiltState()
 
-            // Calibrate tilt direction: which way the sensor pitch changes when
-            // the servo angle increases (mount orientation can be inverted).
-            let pitchAtHome = pose.pitch
-            var tiltSign: Float = -1
-            if await self.commandWithRetry(rig: rig, { await rig.moveT(degrees: 105) }) {
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                let dp = pose.pitch - pitchAtHome
-                if abs(dp) > 0.04 {
-                    tiltSign = dp > 0 ? 1 : -1
-                }
+            // Calibrate the servo T <-> ARKit pitch relationship (home pitch,
+            // direction and slope) with a 90° -> 105° probe.
+            guard await self.calibrateTilt(rig: rig, pose: pose, state: tiltState) else {
+                _ = await rig.bStop()
+                return self.finish(.failed("Hiệu chuẩn T thất bại"))
             }
-            RigLog.write("AUTO tiltSign=\(tiltSign)")
 
             for (index, target) in targets.enumerated() {
                 guard !Task.isCancelled else { return await self.cancelRun(rig: rig) }
 
                 self.phase = .moving(label: target.label, index: index, total: targets.count)
 
-                // Tilt: absolute command, verified against ARKit pitch.
-                guard await self.moveTWithRetry(rig: rig, pose: pose, targetPitch: target.targetPitch, tiltSign: tiltSign) else {
+                // Tilt: closed-loop control driven by the ARKit pitch sensor.
+                let tiltTolerance = target.isPole ? self.tiltPoleToleranceRad : self.tiltToleranceRad
+                guard await self.rotateToPitch(
+                    rig: rig,
+                    pose: pose,
+                    state: tiltState,
+                    targetPitch: target.targetPitch,
+                    tolerance: tiltTolerance
+                ) else {
                     _ = await rig.bStop()
                     return self.finish(.failed("MOVE_T thất bại: \(target.pitchDegrees)°"))
                 }
@@ -152,17 +165,87 @@ final class AutoCaptureRunner {
         return await command()
     }
 
-    private func moveTWithRetry(rig: ESP32RigController, pose: CapturePoseTracker, targetPitch: Float, tiltSign: Float) async -> Bool {
-        var degrees = Int((90.0 + Double(targetPitch) * 180.0 / Double.pi * Double(tiltSign)).rounded())
-        degrees = max(0, min(180, degrees))
-        let ok = await commandWithRetry(rig: rig) { await rig.moveT(degrees: degrees) }
-        guard ok else { return false }
+    /// Probe the servo T <-> ARKit pitch mapping: measure pitch at home (90°),
+    /// move to 105° and derive the signed Δpitch per servo degree.
+    private func calibrateTilt(
+        rig: ESP32RigController,
+        pose: CapturePoseTracker,
+        state: TiltState
+    ) async -> Bool {
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        let homePitch = pose.pitch
+        state.pitchAtHome = homePitch
 
-        for _ in 0..<10 {
-            if abs(pose.pitch - targetPitch) <= pitchToleranceRad { return true }
-            try? await Task.sleep(nanoseconds: 60_000_000)
+        guard await commandWithRetry(rig: rig, { await rig.moveT(degrees: 105) }) else { return false }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        let dp = pose.pitch - homePitch
+
+        var slope = -Float.pi / 180.0
+        if abs(dp) >= 0.03 {
+            let measured = dp / 15.0
+            let magnitude = max(0.005, min(0.035, abs(measured)))
+            slope = measured >= 0 ? magnitude : -magnitude
         }
+        state.slopeRadPerDeg = slope
+        state.lastAngleDeg = 105
+        RigLog.write("AUTO T calibrate homePitchDeg=\(homePitch * 180 / .pi) slopeDegPerDeg=\(slope * 180 / .pi)")
         return true
+    }
+
+    /// Closed-loop tilt: command T -> measure ARKit pitch -> correct until the
+    /// target pitch is reached (or the servo range saturates).
+    private func rotateToPitch(
+        rig: ESP32RigController,
+        pose: CapturePoseTracker,
+        state: TiltState,
+        targetPitch: Float,
+        tolerance: Float
+    ) async -> Bool {
+        var firstIteration = true
+
+        for _ in 0..<6 {
+            if Task.isCancelled { return false }
+
+            let error = targetPitch - pose.pitch
+            if abs(error) <= tolerance {
+                RigLog.write("AUTO T reached target=\(targetPitch * 180 / .pi) pitch=\(pose.pitch * 180 / .pi) errDeg=\(error * 180 / .pi)")
+                return true
+            }
+
+            let rawAngle: Float
+            if firstIteration {
+                rawAngle = 90.0 + (targetPitch - state.pitchAtHome) / state.slopeRadPerDeg
+            } else {
+                rawAngle = Float(state.lastAngleDeg) + error / state.slopeRadPerDeg
+            }
+            let desired = max(0, min(180, Int(rawAngle.rounded())))
+            if desired == state.lastAngleDeg {
+                RigLog.write("AUTO T saturated angle=\(desired) errDeg=\(error * 180 / .pi)")
+                break
+            }
+
+            let previousAngle = state.lastAngleDeg
+            let beforePitch = pose.pitch
+            guard await commandWithRetry(rig: rig, { await rig.moveT(degrees: desired) }) else { return false }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+
+            let newPitch = pose.pitch
+            let dA = Float(desired - previousAngle)
+            let dP = newPitch - beforePitch
+            if abs(dA) >= 2, abs(dP) >= 0.008 {
+                let measured = dP / dA
+                if abs(measured) >= 0.005, abs(measured) <= 0.035 {
+                    state.slopeRadPerDeg = 0.5 * state.slopeRadPerDeg + 0.5 * measured
+                }
+            }
+            state.lastAngleDeg = desired
+            firstIteration = false
+            RigLog.write("AUTO T target=\(targetPitch * 180 / .pi) angle=\(desired) pitch=\(newPitch * 180 / .pi) errDeg=\((targetPitch - newPitch) * 180 / .pi) slopeDegPerDeg=\(state.slopeRadPerDeg * 180 / .pi)")
+        }
+
+        let finalError = abs(targetPitch - pose.pitch)
+        RigLog.write("AUTO T final errorDeg=\(finalError * 180 / .pi)")
+        return finalError <= tiltMaxErrorRad
     }
 
     /// Closed-loop rotation using exact-duration B_PULSE commands and ARKit yaw feedback.

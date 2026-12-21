@@ -140,6 +140,8 @@ struct Panorama360CaptureView: View {
 
     // Mode: 0 = manual capture, 1 = auto move (ESP32 rig)
     @State private var captureMode: Int = 0
+    // Screen flip (180°) for the opposite landscape holding orientation
+    @AppStorage("pano.uiFlipped") private var uiFlipped = false
     @State private var pose = CapturePoseTracker()
 
     private let captureFeedback = UIImpactFeedbackGenerator(style: .rigid)
@@ -207,27 +209,31 @@ struct Panorama360CaptureView: View {
                 Color(.systemBackground).ignoresSafeArea()
                 processingOverlay
             } else {
-                CameraPreviewView(
-                    onSessionReady: { session in arSession = session },
-                    onFrameUpdate: { frame in
-                        currentFrame = frame
-                        updateOrientation(frame: frame)
-                    }
-                )
-                .ignoresSafeArea()
+                ZStack {
+                    CameraPreviewView(
+                        onSessionReady: { session in arSession = session },
+                        onFrameUpdate: { frame in
+                            currentFrame = frame
+                            updateOrientation(frame: frame)
+                        }
+                    )
+                    .ignoresSafeArea()
 
-                if captureMode == 0 {
-                    captureOverlay
-                } else {
-                    AutoRigOverlay(targets: autoTargets, pose: pose, onCapture: { performCapture() })
+                    if captureMode == 0 {
+                        captureOverlay
+                    } else {
+                        AutoRigOverlay(targets: autoTargets, pose: pose, onCapture: { performCapture() })
 
-                    GeometryReader { geometry in
-                        scanVisuals(geometry)
+                        GeometryReader { geometry in
+                            scanVisuals(geometry)
+                        }
                     }
+
+                    captureTopBar
+                    sensorHUD
                 }
-
-                captureTopBar
-                sensorHUD
+                .ignoresSafeArea()
+                .rotationEffect(.degrees(uiFlipped ? 180 : 0))
             }
         }
         .alert("Ghép ảnh thất bại", isPresented: $showError) {
@@ -253,6 +259,20 @@ struct Panorama360CaptureView: View {
                         .background(Color.black.opacity(0.45))
                         .clipShape(Circle())
                 }
+
+                Button(action: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        uiFlipped.toggle()
+                    }
+                }) {
+                    Image(systemName: "rotate.right")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 44, height: 44)
+                        .background(Color.black.opacity(0.45))
+                        .clipShape(Circle())
+                }
+                .accessibilityLabel("Xoay màn hình")
 
                 Picker("Chế độ", selection: $captureMode) {
                     Text("Chụp tay").tag(0)
