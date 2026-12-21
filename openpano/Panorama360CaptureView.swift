@@ -12,6 +12,7 @@ import RealityKit
 import ARKit
 import CoreImage
 import CoreLocation
+import AudioToolbox
 
 // MARK: - Capture Row
 
@@ -482,6 +483,8 @@ struct Panorama360CaptureView: View {
     private func performCapture() {
         guard let frame = currentFrame else { return }
 
+        // Shutter sound + haptic feedback on every capture (manual and auto).
+        AudioServicesPlaySystemSound(1108)
         captureFeedback.impactOccurred(intensity: 1.0)
 
         let pixelBuffer = frame.capturedImage
