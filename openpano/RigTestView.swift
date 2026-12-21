@@ -19,16 +19,22 @@ struct RigTestView: View {
             Section("Kết nối") {
                 HStack {
                     Text(stateText)
-                        .foregroundColor(rig.isConnected ? .green : .red)
+                        .foregroundColor(rig.isConnected ? .green : (rig.state == .connecting ? .orange : .red))
                     Spacer()
-                    Button(rig.isConnected ? "Ngắt" : "Kết nối") {
-                        Task {
-                            if rig.isConnected { rig.disconnect() }
-                            else { await rig.connect() }
-                            append("state: \(rig.state)")
+                    if rig.state == .connecting {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Button(rig.isConnected ? "Ngắt" : "Kết nối") {
+                            Task {
+                                if rig.isConnected { rig.disconnect() }
+                                else { await rig.connect() }
+                                append("state: \(rig.state)")
+                            }
                         }
                     }
                 }
+                .animation(.easeInOut(duration: 0.2), value: rig.state)
                 Text("Kết nối BLE tới thiết bị \(ESP32RigController.deviceName)")
                     .font(.caption)
                     .foregroundColor(.secondary)

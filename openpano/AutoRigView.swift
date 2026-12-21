@@ -58,6 +58,19 @@ struct AutoRigOverlay: View {
                                 .foregroundColor(.yellow)
                         }
                     }
+                } else if rig.state == .connecting {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .progressViewStyle(.circular)
+                            .tint(.white)
+                        Text("Đang kết nối \(ESP32RigController.deviceName)...")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundColor(.white)
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 14)
+                    .background(Capsule().fill(Color.black.opacity(0.55)))
+                    .transition(.opacity)
                 } else {
                     Button(action: { Task { await rig.connect() } }) {
                         Text("Kết nối rig")
@@ -66,6 +79,12 @@ struct AutoRigOverlay: View {
                             .padding(.horizontal, 32)
                             .padding(.vertical, 16)
                             .background(Capsule().fill(Color.white))
+                    }
+                    if case .error(let msg) = rig.state {
+                        Text(msg)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(.red)
+                            .multilineTextAlignment(.center)
                     }
                 }
 
@@ -83,6 +102,7 @@ struct AutoRigOverlay: View {
                 }
             }
             .padding(10)
+            .animation(.easeInOut(duration: 0.2), value: rig.state)
             .rotationEffect(.degrees(-90))
             .position(x: geo.size.width / 2, y: geo.size.height - 230)
         }

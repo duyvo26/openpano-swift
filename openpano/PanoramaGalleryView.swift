@@ -326,15 +326,26 @@ struct SettingsView: View {
                     HStack {
                         Text(rigStateText)
                             .font(.system(size: 14, weight: .medium))
-                            .foregroundColor(rig.isConnected ? .green : .primary)
+                            .foregroundColor(rig.isConnected ? .green : (rig.state == .connecting ? .orange : .primary))
                         Spacer()
-                        Button(rig.isConnected ? "Ngắt" : "Kết nối") {
-                            Task {
-                                if rig.isConnected { rig.disconnect() }
-                                else { await rig.connect() }
+                        if rig.state == .connecting {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text("Đang kết nối...")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.secondary)
+                            }
+                        } else {
+                            Button(rig.isConnected ? "Ngắt" : "Kết nối") {
+                                Task {
+                                    if rig.isConnected { rig.disconnect() }
+                                    else { await rig.connect() }
+                                }
                             }
                         }
                     }
+                    .animation(.easeInOut(duration: 0.2), value: rig.state)
                     Text("Bật Bluetooth và để app quét thiết bị \(ESP32RigController.deviceName).")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
