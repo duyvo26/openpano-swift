@@ -1027,6 +1027,9 @@ struct CameraPreviewView: UIViewRepresentable {
 
         let config = ARWorldTrackingConfiguration()
         config.planeDetection = []
+        // Autofocus on (default, set explicitly): refocuses for each new view
+        // direction while rotating; the pre-capture settle delay lets it lock.
+        config.isAutoFocusEnabled = true
 
         arView.session.run(config)
         arView.session.delegate = context.coordinator

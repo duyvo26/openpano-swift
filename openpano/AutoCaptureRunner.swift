@@ -44,7 +44,9 @@ final class AutoCaptureRunner {
 
     private var runTask: Task<Void, Never>?
 
-    private let moveSettleNs: UInt64 = 80_000_000
+    /// Wait after the motors stop before capturing: lets the servos come to rest
+    /// and gives autofocus / auto-exposure time to settle.
+    private let captureSettleNs: UInt64 = 1_000_000_000
     private let betweenShotsNs: UInt64 = 100_000_000
     private let yawToleranceDeg: Float = 3.5
     private let tiltToleranceRad: Float = 0.06
@@ -156,7 +158,7 @@ final class AutoCaptureRunner {
 
                 guard !Task.isCancelled else { return await self.cancelRun(rig: rig) }
 
-                try? await Task.sleep(nanoseconds: self.moveSettleNs)
+                try? await Task.sleep(nanoseconds: self.captureSettleNs)
 
                 self.phase = .capturing(index: index, total: targets.count)
                 onCapture()
