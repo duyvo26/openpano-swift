@@ -83,6 +83,13 @@ enum PanoSettings {
     static let resolutionIndexKey = "pano.outputResolutionIndex"
     static let jpegQualityKey = "pano.jpegQuality"
     static let captureModeKey = "pano.captureRowMode"
+    static let captureDebugKey = "pano.captureDebug"
+
+    /// When enabled, raw captures + ARKit poses are written to
+    /// Documents/capture_debug/<timestamp>/ for offline stitching diagnostics.
+    static var captureDebug: Bool {
+        UserDefaults.standard.bool(forKey: captureDebugKey)
+    }
 
     /// 0 = original 3 rows (middle/top/bottom, 28 shots)
     /// 1 = extended 7 rows incl. zenith/nadir (46 shots)

@@ -925,6 +925,7 @@ struct Panorama360CaptureView: View {
 
         // Collect all captured photos from all rows into OrientedCapture array
         var captures: [OrientedCapture] = []
+        var debugRecords: [CaptureDebugRecord] = []
         for row in rowsToProject {
             let photos = (photosByRow[row] ?? [])
                 .sorted { $0.captureOrder < $1.captureOrder }
@@ -937,14 +938,22 @@ struct Panorama360CaptureView: View {
                     exposureDuration: photo.exposureDuration,
                     ambientIntensity: photo.ambientIntensity
                 ))
+                debugRecords.append(CaptureDebugRecord(
+                    row: row.displayName,
+                    captureOrder: photo.captureOrder,
+                    yaw: photo.yaw,
+                    pitch: photo.pitch,
+                    exposureDuration: photo.exposureDuration,
+                    ambientIntensity: photo.ambientIntensity
+                ))
             }
         }
 
-        performStandaloneStitching(captures: captures)
+        performStandaloneStitching(captures: captures, debugRecords: debugRecords)
     }
 
     /// Show processing overlay, then hand the finished image back to the caller.
-    private func performStandaloneStitching(captures: [OrientedCapture]) {
+    private func performStandaloneStitching(captures: [OrientedCapture], debugRecords: [CaptureDebugRecord]) {
         // Stop AR updates while we crunch pixels.
         arSession?.pause()
 
@@ -974,8 +983,12 @@ struct Panorama360CaptureView: View {
             // execute on the caller's (Main) executor and freeze the UI.
             let projector = self.projector
             let outputSize = PanoSettings.outputSize
+            let saveDebug = PanoSettings.captureDebug
             let finalImage = await Task.detached(priority: .userInitiated) {
-                await projector.project(
+                if saveDebug {
+                    CaptureDebugExport.export(captures: captures, records: debugRecords)
+                }
+                return await projector.project(
                     captures: captures,
                     outputWidth: outputSize.width,
                     outputHeight: outputSize.height

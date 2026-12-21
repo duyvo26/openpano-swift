@@ -308,6 +308,7 @@ struct SettingsView: View {
     @AppStorage(PanoSettings.resolutionIndexKey) private var resolutionIndex: Int = 0
     @AppStorage(PanoSettings.jpegQualityKey) private var jpegQuality: Double = 0.95
     @AppStorage(PanoSettings.captureModeKey) private var captureRowMode: Int = 1
+    @AppStorage(PanoSettings.captureDebugKey) private var captureDebug: Bool = false
     @State private var rig = ESP32RigController.shared
 
     private var rigStateText: String {
@@ -382,6 +383,13 @@ struct SettingsView: View {
                         Text("1.00 (gần như không mất)").tag(1.0)
                     }
                     .pickerStyle(.segmented)
+                }
+
+                Section("Chẩn đoán ghép ảnh") {
+                    Toggle("Lưu ảnh thô + pose ARKit khi ghép ảnh", isOn: $captureDebug)
+                    Text("Khi bật, mỗi lần ghép ảnh sẽ lưu ảnh gốc và dữ liệu transform vào Documents/capture_debug/ để phân tích lỗi lệch/ghosting.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section {
