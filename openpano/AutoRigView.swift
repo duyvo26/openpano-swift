@@ -22,11 +22,11 @@ struct AutoRigOverlay: View {
             Color.black.opacity(0.25).ignoresSafeArea()
 
             VStack(spacing: 16) {
-                Text(rig.isConnected ? "Rig đã kết nối" : "Chưa kết nối rig")
+                Text(rig.isConnected ? "Rig đã kết nối" : (runner.isRunning ? "Đang kết nối lại rig..." : "Chưa kết nối rig"))
                     .font(.system(size: 18, weight: .bold))
                     .foregroundColor(.white)
 
-                if rig.isConnected {
+                if rig.isConnected || runner.isRunning {
                     if runner.isRunning {
                         Text(runner.statusText)
                             .font(.system(size: 14, weight: .semibold))

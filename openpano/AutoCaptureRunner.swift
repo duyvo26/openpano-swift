@@ -129,10 +129,29 @@ final class AutoCaptureRunner {
                 // Yaw: closed loop with ARKit yaw feedback (skip at poles).
                 if !target.isPole {
                     let desiredYaw = Self.wrapAngle(referenceYaw + target.yawOffset)
-                    guard await self.rotateToYaw(rig: rig, pose: pose, state: yawState, desiredYaw: desiredYaw) else {
+                    guard await self.rotateToYaw(
+                        rig: rig,
+                        pose: pose,
+                        state: yawState,
+                        tiltState: tiltState,
+                        desiredYaw: desiredYaw
+                    ) else {
                         _ = await rig.bStop()
                         return self.finish(.failed("Không quay tới góc mong muốn"))
                     }
+                }
+
+                // Re-verify tilt before capturing (pitch can drift during yaw, or
+                // a BLE reconnect may have homed the tilt servo).
+                guard await self.rotateToPitch(
+                    rig: rig,
+                    pose: pose,
+                    state: tiltState,
+                    targetPitch: target.targetPitch,
+                    tolerance: tiltTolerance
+                ) else {
+                    _ = await rig.bStop()
+                    return self.finish(.failed("MOVE_T thất bại: \(target.pitchDegrees)°"))
                 }
 
                 guard !Task.isCancelled else { return await self.cancelRun(rig: rig) }
@@ -159,10 +178,33 @@ final class AutoCaptureRunner {
     private func commandWithRetry(rig: ESP32RigController, _ command: () async -> Bool) async -> Bool {
         if await command() { return true }
         if Task.isCancelled { return false }
-        rig.disconnect()
-        await rig.connect()
+        if !rig.isConnected {
+            // Unexpected BLE drop: reconnect directly to the known peripheral.
+            await rig.connect()
+        } else {
+            rig.disconnect()
+            await rig.connect()
+        }
         guard rig.isConnected else { return false }
         return await command()
+    }
+
+    /// Reconnect after an unexpected BLE drop. If the ESP32 rebooted, its tilt
+    /// servo is back at home, so re-home and reset the tilt baseline.
+    private func reconnectAfterDrop(rig: ESP32RigController, tiltState: TiltState) async -> Bool {
+        RigLog.write("AUTO BLE reconnect start")
+        if rig.isConnected { rig.disconnect() }
+        await rig.connect()
+        guard rig.isConnected else {
+            RigLog.write("AUTO BLE reconnect failed")
+            return false
+        }
+        _ = await rig.bStop()
+        if await rig.homeT() {
+            tiltState.lastAngleDeg = 90
+        }
+        RigLog.write("AUTO BLE reconnect ok")
+        return true
     }
 
     /// Probe the servo T <-> ARKit pitch mapping: measure pitch at home (90°),
@@ -201,8 +243,6 @@ final class AutoCaptureRunner {
         targetPitch: Float,
         tolerance: Float
     ) async -> Bool {
-        var firstIteration = true
-
         for _ in 0..<6 {
             if Task.isCancelled { return false }
 
@@ -212,12 +252,9 @@ final class AutoCaptureRunner {
                 return true
             }
 
-            let rawAngle: Float
-            if firstIteration {
-                rawAngle = 90.0 + (targetPitch - state.pitchAtHome) / state.slopeRadPerDeg
-            } else {
-                rawAngle = Float(state.lastAngleDeg) + error / state.slopeRadPerDeg
-            }
+            // Absolute model (independent of the previous angle, so it stays
+            // correct even after a BLE reconnect homed the servo).
+            let rawAngle = 90.0 + (targetPitch - state.pitchAtHome) / state.slopeRadPerDeg
             let desired = max(0, min(180, Int(rawAngle.rounded())))
             if desired == state.lastAngleDeg {
                 RigLog.write("AUTO T saturated angle=\(desired) errDeg=\(error * 180 / .pi)")
@@ -239,7 +276,6 @@ final class AutoCaptureRunner {
                 }
             }
             state.lastAngleDeg = desired
-            firstIteration = false
             RigLog.write("AUTO T target=\(targetPitch * 180 / .pi) angle=\(desired) pitch=\(newPitch * 180 / .pi) errDeg=\((targetPitch - newPitch) * 180 / .pi) slopeDegPerDeg=\(state.slopeRadPerDeg * 180 / .pi)")
         }
 
@@ -254,12 +290,16 @@ final class AutoCaptureRunner {
         rig: ESP32RigController,
         pose: CapturePoseTracker,
         state: YawState,
+        tiltState: TiltState,
         desiredYaw: Float
     ) async -> Bool {
         // First time: short probe pulse to learn rotation direction and speed.
         if state.positiveDir == nil {
             let before = pose.yaw
-            guard await rig.bPulse(milliseconds: 150, magnitude: 8) else { return false }
+            if !(await rig.bPulse(milliseconds: 150, magnitude: 8)) {
+                guard await reconnectAfterDrop(rig: rig, tiltState: tiltState) else { return false }
+                guard await rig.bPulse(milliseconds: 150, magnitude: 8) else { return false }
+            }
             try? await Task.sleep(nanoseconds: 100_000_000)
             let delta = Self.angleDeltaDeg(pose.yaw, before)
             state.positiveDir = delta >= 0 ? 1 : -1
@@ -269,7 +309,7 @@ final class AutoCaptureRunner {
             RigLog.write("AUTO B probe delta=\(delta) dir=\(state.positiveDir!) rate=\(state.rateDegPerMs)")
         }
 
-        for _ in 0..<6 {
+        for _ in 0..<8 {
             if Task.isCancelled { return false }
             let errorDeg = Self.angleDeltaDeg(desiredYaw, pose.yaw)
             if abs(errorDeg) <= yawToleranceDeg { return true }
@@ -281,9 +321,14 @@ final class AutoCaptureRunner {
             let pulseMs = max(40, min(2000, Int(rawMs.rounded())))
 
             let before = pose.yaw
-            guard await rig.bPulse(milliseconds: dir * pulseMs, magnitude: 8) else {
-                _ = await rig.bStop()
-                return false
+            if !(await rig.bPulse(milliseconds: dir * pulseMs, magnitude: 8)) {
+                RigLog.write("AUTO BLE lost during pulse; reconnecting")
+                guard await reconnectAfterDrop(rig: rig, tiltState: tiltState) else {
+                    _ = await rig.bStop()
+                    return false
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                continue
             }
             try? await Task.sleep(nanoseconds: 100_000_000)
 

@@ -80,7 +80,14 @@ final class ESP32RigController: NSObject {
         if central == nil {
             central = CBCentralManager(delegate: self, queue: .main, options: nil)
         } else if central?.state == .poweredOn {
-            startScan()
+            if let p = peripheral {
+                // Fast path: reconnect to the known peripheral without rescanning.
+                RigLog.write("BLE direct reconnect to \(p.name ?? "device")")
+                p.delegate = self
+                central?.connect(p, options: nil)
+            } else {
+                startScan()
+            }
         }
 
         for _ in 0..<100 {
@@ -281,15 +288,20 @@ extension ESP32RigController: @preconcurrency CBCentralManagerDelegate, @preconc
         let msg = error?.localizedDescription ?? "connect failed"
         Task { @MainActor in
             RigLog.write("BLE connect failed: \(msg)")
-            self.state = .error(msg)
-            self.startScan()
+            self.peripheral = nil
+            if case .connecting = self.state {
+                // Keep waiting for the timeout: fall back to scanning.
+                self.startScan()
+            } else {
+                self.state = .error(msg)
+            }
         }
     }
 
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         Task { @MainActor in
             RigLog.write("BLE disconnected")
-            self.peripheral = nil
+            // Keep `peripheral` so the next connect() can reconnect directly.
             self.controlChar = nil
             self.failPendingWaiter()
             self.state = .disconnected
