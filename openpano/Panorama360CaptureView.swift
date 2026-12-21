@@ -212,6 +212,7 @@ struct Panorama360CaptureView: View {
             } else {
                 ZStack {
                     CameraPreviewView(
+                        flipped: uiFlipped,
                         onSessionReady: { session in arSession = session },
                         onFrameUpdate: { frame in
                             currentFrame = frame
@@ -220,21 +221,26 @@ struct Panorama360CaptureView: View {
                     )
                     .ignoresSafeArea()
 
-                    if captureMode == 0 {
-                        captureOverlay
-                    } else {
-                        AutoRigOverlay(targets: autoTargets, pose: pose, onCapture: { performCapture() })
+                    // Overlays are laid out in portrait coordinates and rotated -90°
+                    // for landscape; the flip button rotates them an extra 180°.
+                    // The camera preview is rotated separately in UIKit (see CameraPreviewView).
+                    ZStack {
+                        if captureMode == 0 {
+                            captureOverlay
+                        } else {
+                            AutoRigOverlay(targets: autoTargets, pose: pose, onCapture: { performCapture() })
 
-                        GeometryReader { geometry in
-                            scanVisuals(geometry)
+                            GeometryReader { geometry in
+                                scanVisuals(geometry)
+                            }
                         }
-                    }
 
-                    captureTopBar
-                    sensorHUD
+                        captureTopBar
+                        sensorHUD
+                    }
+                    .ignoresSafeArea()
+                    .rotationEffect(.degrees(uiFlipped ? 180 : 0))
                 }
-                .ignoresSafeArea()
-                .rotationEffect(.degrees(uiFlipped ? 180 : 0))
             }
         }
         .alert("Ghép ảnh thất bại", isPresented: $showError) {
@@ -1022,11 +1028,13 @@ struct Panorama360CaptureView: View {
 // MARK: - Camera Preview View
 
 struct CameraPreviewView: UIViewRepresentable {
+    let flipped: Bool
     let onSessionReady: (ARSession) -> Void
     let onFrameUpdate: (ARFrame) -> Void
 
     func makeUIView(context: Context) -> ARView {
         let arView = ARView(frame: .zero)
+        arView.transform = CGAffineTransform(rotationAngle: flipped ? .pi : 0)
 
         let config = ARWorldTrackingConfiguration()
         config.planeDetection = []
@@ -1042,7 +1050,15 @@ struct CameraPreviewView: UIViewRepresentable {
         return arView
     }
 
-    func updateUIView(_ uiView: ARView, context: Context) {}
+    func updateUIView(_ uiView: ARView, context: Context) {
+        let target = CGAffineTransform(rotationAngle: flipped ? .pi : 0)
+        guard uiView.transform != target else { return }
+        // Rotate the ARView's own layer; SwiftUI's rotationEffect does not
+        // transform the Metal camera preview layer.
+        UIView.animate(withDuration: 0.2) {
+            uiView.transform = target
+        }
+    }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onFrameUpdate: onFrameUpdate)
