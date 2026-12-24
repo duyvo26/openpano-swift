@@ -131,18 +131,13 @@ struct Panorama360CaptureView: View {
     // Processing state
     private enum CaptureAlert: Identifiable {
         case error(String)
-        case coverage(String)
-        var id: Int {
-            switch self {
-            case .error: return 1
-            case .coverage: return 2
-            }
-        }
+        var id: Int { 1 }
     }
     @State private var isProcessing = false
     @State private var processingPhase: String = ""
     @State private var projectionProgress: Double = 0
     @State private var activeAlert: CaptureAlert?
+    @State private var coverageWarning: String?
 
     // AR
     @State private var arSession: ARSession?
@@ -250,6 +245,10 @@ struct Panorama360CaptureView: View {
                     .rotationEffect(.degrees(uiFlipped ? 180 : 0))
                 }
             }
+
+            if let warning = coverageWarning, !isProcessing {
+                coverageWarningOverlay(warning)
+            }
         }
         .alert(item: $activeAlert) { alert in
             switch alert {
@@ -258,15 +257,6 @@ struct Panorama360CaptureView: View {
                     title: Text("Ghép ảnh thất bại"),
                     message: Text(message),
                     dismissButton: .default(Text("OK"))
-                )
-            case .coverage(let message):
-                return Alert(
-                    title: Text("Thiếu góc chụp"),
-                    message: Text(message),
-                    primaryButton: .default(Text("Vẫn ghép")) {
-                        performMultiRowStitching(force: true)
-                    },
-                    secondaryButton: .cancel(Text("Huỷ"))
                 )
             }
         }
@@ -1036,11 +1026,59 @@ struct Panorama360CaptureView: View {
         }
 
         if !force, let issue = coverageIssue(captures: captures) {
-            activeAlert = .coverage(issue)
+            RigLog.write("STITCH coverage warning")
+            coverageWarning = issue
             return
         }
+        RigLog.write("STITCH start count=\(captures.count) force=\(force)")
 
         performStandaloneStitching(captures: captures, debugRecords: debugRecords)
+    }
+
+    /// In-app confirmation dialog (replaces SwiftUI Alert so the action is reliable
+    /// and stays readable in landscape).
+    @ViewBuilder
+    private func coverageWarningOverlay(_ message: String) -> some View {
+        ZStack {
+            Color.black.opacity(0.65).ignoresSafeArea()
+            VStack(spacing: 16) {
+                Text("Thiếu góc chụp")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundColor(.white)
+                ScrollView {
+                    Text(message)
+                        .font(.system(size: 14))
+                        .foregroundColor(.white.opacity(0.9))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 240)
+                HStack(spacing: 14) {
+                    Button("Huỷ") {
+                        coverageWarning = nil
+                    }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                    .background(Capsule().fill(Color.white.opacity(0.22)))
+
+                    Button("Vẫn ghép") {
+                        coverageWarning = nil
+                        performMultiRowStitching(force: true)
+                    }
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+                    .background(Capsule().fill(Color.white))
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 520)
+            .background(RoundedRectangle(cornerRadius: 18).fill(Color.black.opacity(0.85)))
+            .padding(24)
+            .rotationEffect(.degrees(uiFlipped ? 90 : -90))
+        }
     }
 
     /// Checks for missing planned photos and uncovered spherical regions before
@@ -1084,6 +1122,7 @@ struct Panorama360CaptureView: View {
         isProcessing = true
         projectionProgress = 0
         processingPhase = "Preparing images..."
+        RigLog.write("STITCH processing started count=\(captures.count)")
 
         Task {
             processingPhase = "Projecting panorama..."
@@ -1130,9 +1169,11 @@ struct Panorama360CaptureView: View {
             isProcessing = false
 
             if let image = finalImage {
+                RigLog.write("STITCH done")
                 successFeedback.notificationOccurred(.success)
                 onComplete(image, location.coordinate)
             } else {
+                RigLog.write("STITCH failed: nil image")
                 activeAlert = .error("Failed to project panorama.")
             }
         }
