@@ -129,11 +129,20 @@ struct Panorama360CaptureView: View {
     @State private var captureStartTime: Date?
 
     // Processing state
+    private enum CaptureAlert: Identifiable {
+        case error(String)
+        case coverage(String)
+        var id: Int {
+            switch self {
+            case .error: return 1
+            case .coverage: return 2
+            }
+        }
+    }
     @State private var isProcessing = false
     @State private var processingPhase: String = ""
     @State private var projectionProgress: Double = 0
-    @State private var showError = false
-    @State private var errorMessage = ""
+    @State private var activeAlert: CaptureAlert?
 
     // AR
     @State private var arSession: ARSession?
@@ -242,10 +251,24 @@ struct Panorama360CaptureView: View {
                 }
             }
         }
-        .alert("Ghép ảnh thất bại", isPresented: $showError) {
-            Button("OK") { }
-        } message: {
-            Text(errorMessage)
+        .alert(item: $activeAlert) { alert in
+            switch alert {
+            case .error(let message):
+                return Alert(
+                    title: Text("Ghép ảnh thất bại"),
+                    message: Text(message),
+                    dismissButton: .default(Text("OK"))
+                )
+            case .coverage(let message):
+                return Alert(
+                    title: Text("Thiếu góc chụp"),
+                    message: Text(message),
+                    primaryButton: .default(Text("Vẫn ghép")) {
+                        performMultiRowStitching(force: true)
+                    },
+                    secondaryButton: .cancel(Text("Huỷ"))
+                )
+            }
         }
         .onAppear { location.start() }
         .onDisappear { location.stop() }
@@ -429,8 +452,6 @@ struct Panorama360CaptureView: View {
         self.currentYaw = yaw
         self.currentPitch = pitch
         self.currentRoll = roll
-        pose.yaw = yaw
-        pose.pitch = pitch
 
         // Track translation drift from starting position
         let position = simd_float3(
@@ -438,11 +459,66 @@ struct Panorama360CaptureView: View {
             transform.columns.3.y,
             transform.columns.3.z
         )
+
+        // Sharpness proxy (only needed for auto stability gating).
+        let sharpness = captureMode == 1 ? Self.focusScore(frame.capturedImage) : 0
+        pose.update(
+            yaw: yaw,
+            pitch: pitch,
+            position: position,
+            exposure: frame.camera.exposureDuration,
+            sharpness: sharpness
+        )
+
         if let ref = referencePosition {
             isDrifting = simd_distance(position, ref) > 0.08  // 8cm threshold
         }
 
         checkCaptureZone()
+    }
+
+    /// Cheap focus proxy: variance of a Laplacian over a downsampled center
+    /// crop of the luma plane. Rises when focus locks, settles when AF stops.
+    private static func focusScore(_ pixelBuffer: CVPixelBuffer) -> Float {
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        guard CVPixelBufferGetPlaneCount(pixelBuffer) > 0,
+              let base = CVPixelBufferGetBaseAddressOfPlane(pixelBuffer, 0) else { return 0 }
+        let width = CVPixelBufferGetWidthOfPlane(pixelBuffer, 0)
+        let height = CVPixelBufferGetHeightOfPlane(pixelBuffer, 0)
+        let rowBytes = CVPixelBufferGetBytesPerRowOfPlane(pixelBuffer, 0)
+        guard width > 16, height > 16 else { return 0 }
+
+        let ptr = base.assumingMemoryBound(to: UInt8.self)
+        // Use a contiguous centre crop at native pixel resolution so the
+        // Laplacian measures lens focus (high-frequency detail), not scene layout.
+        let cw = min(160, width - 4)
+        let ch = min(120, height - 4)
+        guard cw > 8, ch > 8 else { return 0 }
+        let x0 = (width - cw) / 2
+        let y0 = (height - ch) / 2
+        var sum: Float = 0
+        var sumSq: Float = 0
+        var count: Float = 0
+        for y in y0..<(y0 + ch) {
+            let row = y * rowBytes
+            let rowUp = (y - 1) * rowBytes
+            let rowDown = (y + 1) * rowBytes
+            for x in x0..<(x0 + cw) {
+                let i = row + x
+                let lap = 4.0 * Float(ptr[i])
+                    - Float(ptr[rowUp + x])
+                    - Float(ptr[rowDown + x])
+                    - Float(ptr[row + x - 1])
+                    - Float(ptr[row + x + 1])
+                sum += lap
+                sumSq += lap * lap
+                count += 1
+            }
+        }
+        guard count > 0 else { return 0 }
+        let mean = sum / count
+        return max(0, sumSq / count - mean * mean)
     }
 
     private func checkCaptureZone() {
@@ -485,8 +561,9 @@ struct Panorama360CaptureView: View {
 
     // MARK: - Capture
 
-    private func performCapture() {
-        guard let frame = currentFrame else { return }
+    @discardableResult
+    private func performCapture() -> Bool {
+        guard let frame = currentFrame else { return false }
 
         // Shutter sound + haptic feedback on every capture (manual and auto).
         AudioServicesPlaySystemSound(1108)
@@ -496,7 +573,7 @@ struct Panorama360CaptureView: View {
 
         // Raw CGImage (no orientation rotation) for projection
         let ciImageRaw = CIImage(cvPixelBuffer: pixelBuffer)
-        guard let rawCGImage = Self.ciContext.createCGImage(ciImageRaw, from: ciImageRaw.extent) else { return }
+        guard let rawCGImage = Self.ciContext.createCGImage(ciImageRaw, from: ciImageRaw.extent) else { return false }
 
         // 3. ARKit camera metadata
         let cameraTransform = frame.camera.transform
@@ -542,6 +619,7 @@ struct Panorama360CaptureView: View {
         if manualStepIndex >= manualPlan.count {
             performMultiRowStitching()
         }
+        return true
     }
 
     // MARK: - UI Components
@@ -925,7 +1003,7 @@ struct Panorama360CaptureView: View {
     }
 
 
-    private func performMultiRowStitching() {
+    private func performMultiRowStitching(force: Bool = false) {
         let rowsToProject = CaptureRow.captureOrder.filter {
             (photosByRow[$0]?.count ?? 0) >= 1
         }
@@ -957,7 +1035,45 @@ struct Panorama360CaptureView: View {
             }
         }
 
+        if !force, let issue = coverageIssue(captures: captures) {
+            activeAlert = .coverage(issue)
+            return
+        }
+
         performStandaloneStitching(captures: captures, debugRecords: debugRecords)
+    }
+
+    /// Checks for missing planned photos and uncovered spherical regions before
+    /// stitching. Returns a human-readable warning, or nil when coverage is fine.
+    private func coverageIssue(captures: [OrientedCapture]) -> String? {
+        var lines: [String] = []
+        var missingPhotos = false
+        for row in enabledCaptureRows {
+            let expected = row.photoCount
+            let got = photosByRow[row]?.count ?? 0
+            if got < expected {
+                missingPhotos = true
+                lines.append("· \(row.displayName): thiếu \(expected - got)/\(expected) ảnh")
+            }
+        }
+
+        let report = SphericalCoverage.evaluate(captures: captures)
+        let pct = report.missingFraction * 100.0
+        if pct > 0.5 {
+            if report.missingPolarCells > report.missingMidCells {
+                lines.append(String(format: "· Vùng chưa phủ: %.1f%% (chủ yếu gần cực trên/dưới)", pct))
+            } else {
+                lines.append(String(format: "· Vùng chưa phủ: %.1f%% (thiếu góc ở vùng giữa)", pct))
+            }
+        }
+        guard missingPhotos || pct > 1.0 else { return nil }
+
+        if PanoSettings.captureRowMode == 0 && pct > 3.0 {
+            lines.append("Chế độ 3 hàng gốc chỉ phủ tới ~±70°. Chọn 'Mở rộng 7 hàng (46 ảnh)' để chụp đủ 2 cực trên/dưới.")
+        } else if !missingPhotos && pct > 1.0 {
+            lines.append("Không thiếu ảnh theo kế hoạch nhưng còn vùng chưa phủ — có thể góc quay bị lệch; nên kiểm tra/chụp bù.")
+        }
+        return "Phát hiện thiếu góc/ảnh:\n" + lines.joined(separator: "\n")
     }
 
     /// Show processing overlay, then hand the finished image back to the caller.
@@ -1017,8 +1133,7 @@ struct Panorama360CaptureView: View {
                 successFeedback.notificationOccurred(.success)
                 onComplete(image, location.coordinate)
             } else {
-                errorMessage = "Failed to project panorama."
-                showError = true
+                activeAlert = .error("Failed to project panorama.")
             }
         }
     }

@@ -9,13 +9,93 @@
 //
 
 import Foundation
+import simd
 
-/// Live camera pose sampled from ARKit.
+/// Live camera pose sampled from ARKit, with a short rolling history used to
+/// decide when the camera is mechanically stable and AF/AE have settled.
 @Observable
 @MainActor
 final class CapturePoseTracker {
+    private struct Sample {
+        let time: TimeInterval
+        let yaw: Float
+        let pitch: Float
+        let position: simd_float3
+        let exposure: Double
+        let sharpness: Float
+    }
+
     var yaw: Float = 0
     var pitch: Float = 0
+    private(set) var exposure: Double = 0
+    private(set) var sharpness: Float = 0
+    private var samples: [Sample] = []
+
+    /// Called from the ARSession delegate on every frame.
+    func update(yaw: Float, pitch: Float, position: simd_float3, exposure: Double, sharpness: Float) {
+        self.yaw = yaw
+        self.pitch = pitch
+        self.exposure = exposure
+        self.sharpness = sharpness
+        let now = Date().timeIntervalSinceReferenceDate
+        samples.append(Sample(time: now, yaw: yaw, pitch: pitch, position: position, exposure: exposure, sharpness: sharpness))
+        // Keep ~2 seconds of history.
+        let cutoff = now - 2.0
+        if let first = samples.firstIndex(where: { $0.time >= cutoff }), first > 0 {
+            samples.removeFirst(first)
+        }
+    }
+
+    private func samplesInWindow(_ window: TimeInterval) -> ArraySlice<Sample> {
+        guard let last = samples.last else { return [] }
+        let cutoff = last.time - window
+        var idx = samples.count - 1
+        while idx > 0 && samples[idx - 1].time >= cutoff { idx -= 1 }
+        return samples[idx...]
+    }
+
+    private static func angleDelta(_ a: Float, _ b: Float) -> Float {
+        var d = a - b
+        while d > .pi { d -= 2 * .pi }
+        while d < -.pi { d += 2 * .pi }
+        return abs(d)
+    }
+
+    /// Camera pose is nearly constant over the window (no servo motion / vibration).
+    func isMotionStable(window: TimeInterval = 0.35) -> Bool {
+        guard let last = samples.last else { return false }
+        let now = Date().timeIntervalSinceReferenceDate
+        guard now - last.time < 0.4 else { return false }   // frames must be fresh
+        let ws = samplesInWindow(window)
+        guard let first = ws.first, last.time - first.time >= window * 0.9, ws.count >= 6 else { return false }
+        for s in ws {
+            if Self.angleDelta(s.yaw, last.yaw) > 0.0035 { return false }   // ~0.2°
+            if abs(s.pitch - last.pitch) > 0.0035 { return false }
+            if simd_distance(s.position, last.position) > 0.002 { return false } // 2 mm
+        }
+        return true
+    }
+
+    /// Pose + exposure + focus (sharpness proxy) are all nearly constant.
+    /// Waits until autofocus and auto-exposure have stopped adjusting.
+    func isCaptureStable(window: TimeInterval = 0.55) -> Bool {
+        guard let last = samples.last else { return false }
+        let now = Date().timeIntervalSinceReferenceDate
+        guard now - last.time < 0.4 else { return false }
+        let ws = samplesInWindow(window)
+        guard let first = ws.first, last.time - first.time >= window * 0.9, ws.count >= 8 else { return false }
+        let lastExp = max(last.exposure, 1e-4)
+        let lastSharp = max(last.sharpness, 1e-3)
+        for s in ws {
+            if Self.angleDelta(s.yaw, last.yaw) > 0.0035 { return false }
+            if abs(s.pitch - last.pitch) > 0.0035 { return false }
+            if simd_distance(s.position, last.position) > 0.002 { return false }
+            if abs(s.exposure - last.exposure) / lastExp > 0.03 { return false }
+            if last.sharpness > 0.5,
+               abs(s.sharpness - last.sharpness) / lastSharp > 0.08 { return false }
+        }
+        return true
+    }
 }
 
 /// One target in the auto-capture sequence.
@@ -44,9 +124,11 @@ final class AutoCaptureRunner {
 
     private var runTask: Task<Void, Never>?
 
-    /// Wait after the motors stop before capturing: lets the servos come to rest
-    /// and gives autofocus / auto-exposure time to settle.
-    private let captureSettleNs: UInt64 = 1_000_000_000
+    /// Minimum imaging settle after motion stops (lets AF/AE react), before
+    /// checking for a stable pose + exposure + sharpness window.
+    private let imagingSettleMinNs: UInt64 = 450_000_000
+    private let motionStableTimeoutNs: UInt64 = 4_000_000_000
+    private let imagingStableTimeoutNs: UInt64 = 4_000_000_000
     private let betweenShotsNs: UInt64 = 100_000_000
     private let yawToleranceDeg: Float = 3.5
     private let tiltToleranceRad: Float = 0.06
@@ -84,7 +166,7 @@ final class AutoCaptureRunner {
         rig: ESP32RigController,
         targets: [AutoCaptureTarget],
         pose: CapturePoseTracker,
-        onCapture: @escaping @MainActor () -> Void
+        onCapture: @escaping @MainActor () -> Bool
     ) {
         guard !isRunning, !targets.isEmpty else { return }
         RigLog.write("AUTO start targets=\(targets.count) connected=\(rig.isConnected)")
@@ -158,10 +240,27 @@ final class AutoCaptureRunner {
 
                 guard !Task.isCancelled else { return await self.cancelRun(rig: rig) }
 
-                try? await Task.sleep(nanoseconds: self.captureSettleNs)
+                // Stability gate: wait for the servos to settle AND for
+                // autofocus / auto-exposure to converge before the shot.
+                await self.waitForStableCapture(pose: pose)
 
                 self.phase = .capturing(index: index, total: targets.count)
-                onCapture()
+                var captured = false
+                for attempt in 0..<3 {
+                    if onCapture() {
+                        captured = true
+                        break
+                    }
+                    RigLog.write("AUTO capture failed attempt=\(attempt + 1) target=\(target.label)")
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    await self.waitForStableCapture(pose: pose)
+                }
+                if !captured {
+                    RigLog.write("AUTO capture missing target=\(target.label) pitch=\(target.pitchDegrees)")
+                    _ = await rig.bStop()
+                    return self.finish(.failed("Không chụp được ảnh: \(target.label)"))
+                }
+                RigLog.write("AUTO captured target=\(target.label) yawDeg=\(pose.yaw * 180 / .pi) pitchDeg=\(pose.pitch * 180 / .pi) exposure=\(pose.exposure) sharpness=\(pose.sharpness)")
 
                 try? await Task.sleep(nanoseconds: self.betweenShotsNs)
             }
@@ -171,6 +270,34 @@ final class AutoCaptureRunner {
     }
 
     // MARK: - Helpers
+
+    /// Two-phase capture gate:
+    /// 1. Wait until ARKit pose (yaw/pitch/translation) stops changing.
+    /// 2. Wait until exposure and focus sharpness stop changing too, so the
+    ///    autofocus / auto-exposure transition is finished before the frame is taken.
+    private func waitForStableCapture(pose: CapturePoseTracker) async {
+        let motionDeadline = Date().addingTimeInterval(Double(motionStableTimeoutNs) / 1_000_000_000)
+        while Date() < motionDeadline {
+            if Task.isCancelled { return }
+            if pose.isMotionStable(window: 0.35) { break }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        let motionStable = pose.isMotionStable(window: 0.35)
+        RigLog.write("AUTO motion stable=\(motionStable) yawDeg=\(pose.yaw * 180 / .pi) pitchDeg=\(pose.pitch * 180 / .pi)")
+
+        let startImaging = Date()
+        let imagingDeadline = Date().addingTimeInterval(Double(imagingStableTimeoutNs) / 1_000_000_000)
+        while Date() < imagingDeadline {
+            if Task.isCancelled { return }
+            let elapsed = Date().timeIntervalSince(startImaging)
+            if elapsed >= Double(imagingSettleMinNs) / 1_000_000_000, pose.isCaptureStable(window: 0.55) {
+                RigLog.write("AUTO capture stable wait=\(String(format: "%.2f", elapsed))s exposure=\(pose.exposure) sharpness=\(pose.sharpness)")
+                return
+            }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        RigLog.write("AUTO capture stability timeout; capturing anyway yawDeg=\(pose.yaw * 180 / .pi) pitchDeg=\(pose.pitch * 180 / .pi)")
+    }
 
     private func cancelRun(rig: ESP32RigController) async {
         _ = await rig.bStop()
